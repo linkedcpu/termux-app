@@ -4,7 +4,6 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.Build;
-import android.os.Looper;
 import android.text.TextUtils;
 import android.view.ActionMode;
 import android.view.Menu;
@@ -137,9 +136,10 @@ public class TextSelectionCursorController implements CursorController {
                         break;
 
                     case ACTION_MORE:
+                        // ★ 不再跨 module 引用 TermuxActivity，改调同 module 的钩子
                         mStoredSelectedText = getSelectedText();
                         terminalView.stopTextSelectionMode();
-                        terminalView.showContextMenu();
+                        terminalView.openTerminalMenu();
                         break;
 
                     case ACTION_TRANSLATE:

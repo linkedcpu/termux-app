@@ -12,11 +12,8 @@ import android.content.ServiceConnection;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
-import android.view.ContextMenu;
-import android.view.ContextMenu.ContextMenuInfo;
 import android.view.Gravity;
 import android.view.Menu;
-import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -33,7 +30,7 @@ import com.termux.R;
 import com.termux.app.activities.HelpActivity;
 import com.termux.app.activities.SettingsActivity;
 import com.termux.app.api.file.FileReceiverActivity;
-import com.termux.app.terminal.DrawerPanel;
+import com.termux.app.DrawerPanel;
 import com.termux.app.terminal.SessionTabBar;
 import com.termux.app.terminal.TerminalContextMenu;
 import com.termux.app.terminal.TermuxActivityRootView;
@@ -67,18 +64,10 @@ import com.termux.view.TerminalView;
  *
  * <p>★ 左抽屉 = 独立 DrawerPanel（菜单 + 收藏夹 + 更多）
  * <p>★ 底部   = SessionTabBar（标签 / ＋ / ☆ / ≡）
- * <p>★ 长按   = TerminalContextMenu
+ * <p>★ 长按   = 打开抽屉「设置」页（TerminalContextMenu 只提供数据，不再弹系统菜单）
  *
  * <p>☆ / ≡ 为「导航专用」按钮：点击永远打开抽屉并跳到对应页；抽屉已开则直接跨 Tab 切换，
  * 永不负责关闭。关闭交由抽屉原生方式（侧滑 / 点遮罩 / 返回键）。
- * 高亮规则（☆ 与 ≡ 完全合并）：抽屉开着 且 当前页匹配。
- *
- * <p>★★ ＋ / ☆ / ≡ 三个按钮的创建、绑定、着色已全部内聚到 SessionTabBar。
- * <p>★★ 收藏夹只挂抽屉（DrawerPanel.buildSnippetPage），本类不再拆装视图树、
- *    不再持有 mSnippetPanel、不再判断 isExpanded；只负责 new / save / 注入。
- *
- * <p>★★ Session 栏显隐持久化：落盘写在 SessionTabBar.setVisibleNow() 内部（单点落盘），
- *    本类只负责「尊重偏好」——不再无条件 ensureVisible() 覆盖用户设置。
  */
 public final class TermuxActivity extends AppCompatActivity implements ServiceConnection {
 
@@ -109,7 +98,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private TerminalContextMenu mContextMenu;
 
     private static final String TAB_SNIPPET = "snippet";
-    private static final String TAB_MORE = "more";
+    /** ★ 供 TextSelectionCursorController 的「更多…」引用 */
+    public static final String TAB_MORE = "more";
 
     private static final String ARG_TERMINAL_TOOLBAR_TEXT_INPUT = "terminal_toolbar_text_input";
     private static final String ARG_ACTIVITY_RECREATED = "activity_recreated";
@@ -160,8 +150,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         setTermuxTerminalViewAndClients();
 
-        // ★ 收藏夹只随抽屉挂载，TerminalView 保持 DrawerLayout 直接子节点，
-        //   不再被 wrapper 包裹，消除嵌套 weight 的偶发空白。
         mSnippetMgr = new SnippetManager(this);
         mSnippetMgr.setTabMode(true);
 
@@ -169,7 +157,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         installDrawerPanel();
         setupDrawerListener();
 
-        // ★ ＋/☆/≡ 已内聚到 SessionTabBar，此处只传 action_group 容器
         mSessionTabBar =
                 new SessionTabBar(
                         this,
@@ -178,8 +165,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         (LinearLayout) findViewById(R.id.tab_container),
                         (LinearLayout) findViewById(R.id.action_group));
         mSessionTabBar.init();
-        // ★ Session 栏显隐在 SessionTabBar.init() 内部已读回偏好并 applyVisibility，
-        //   这里只做一次渲染对齐，不再无条件展开（否则会覆盖用户「隐藏」设置）
 
         mContextMenu =
                 new TerminalContextMenu(
@@ -204,7 +189,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
                             @Override
                             public void toggle() {
-                                // ★ 落盘在 SessionTabBar.setVisibleNow() 内部，此处无需再存
                                 if (mSessionTabBar != null) mSessionTabBar.toggle();
                             }
                         },
@@ -248,7 +232,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         },
                         this::getCurrentSession);
 
-        registerForContextMenu(mTerminalView);
+        // ★ 修复：不再注册系统 ContextMenu，长按改由 setupTerminalLongPress() 处理
+        setupTerminalLongPress();
+
         FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
 
         try {
@@ -300,7 +286,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         TermuxCrashUtils.notifyAppCrashFromCrashLogFile(this, LOG_TAG);
         mIsOnResumeAfterOnCreate = false;
         if (mSessionTabBar != null) {
-            // ★ 尊重持久化显隐偏好：用户隐藏过就不再自动展开
             if (shouldShowSessionTabBar()) mSessionTabBar.ensureVisible();
             mSessionTabBar.render();
         }
@@ -320,7 +305,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         removeTermuxActivityRootViewGlobalLayoutListener();
         unregisterTermuxActivityBroadcastReceiver();
         getDrawer().closeDrawers();
-        // ★ 收藏夹生命周期仍由 Activity 驱动（合理），其余装配细节已内聚
         if (mSnippetMgr != null) mSnippetMgr.save();
     }
 
@@ -395,7 +379,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
         mTermuxService.setTermuxTerminalSessionClient(mTermuxTerminalSessionActivityClient);
         if (mSessionTabBar != null) {
-            // ★ 同 onResume：服务重连也不覆盖用户的隐藏偏好
             if (shouldShowSessionTabBar()) mSessionTabBar.ensureVisible();
             mSessionTabBar.render();
         }
@@ -408,23 +391,21 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     /* ========================================================= */
-    /* ★ Session 栏显隐偏好（与 SessionTabBar.KEY_VISIBLE 同 key） */
+    /* ★ Session 栏显隐偏好                                       */
     /* ========================================================= */
 
-    /** ★ Session 栏是否应显示；默认 true，老版本覆盖安装后不消失 */
     public boolean shouldShowSessionTabBar() {
         if (mPreferences == null) return true;
         return mPreferences.shouldShowSessionTabBar();
     }
 
-    /** ★ 供 SessionTabBar 之外需要统一改显隐的入口使用（会走 setVisibleNow 落盘） */
     public boolean toggleSessionTabBar() {
         if (mSessionTabBar == null) return false;
         return mSessionTabBar.toggle();
     }
 
     /* ========================================================= */
-    /* ★ 左抽屉面板（收藏夹由 DrawerPanel 自行挂载）              */
+    /* ★ 左抽屉面板                                              */
     /* ========================================================= */
 
     private void installDrawerPanel() {
@@ -432,7 +413,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (leftDrawer == null) return;
         leftDrawer.removeAllViews();
 
-        // ★ 构造期注入 SnippetManager，断开 DrawerPanel → Activity 的反向 getter 依赖
         mDrawerPanel = new DrawerPanel(this, mSnippetMgr);
         mDrawerPanel.setOnTabChanged(this::syncDrawerButtonHighlights);
 
@@ -443,7 +423,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         leftDrawer.addView(mDrawerPanel.getView(), lp);
     }
 
-    /** ★ 抽屉开关时同步高亮：不收面板、不清标志位 */
+    /** ★ 抽屉开关时同步高亮；打开时刷新「设置」页，选中态实时 */
     private void setupDrawerListener() {
         DrawerLayout drawer = getDrawer();
         if (drawer == null) return;
@@ -455,34 +435,28 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
             @Override
             public void onDrawerOpened(View drawerView) {
+                if (mDrawerPanel != null) mDrawerPanel.refreshCurrentTab();
                 syncDrawerButtonHighlights();
             }
         });
     }
 
-    /** ★ 主题联动：抽屉 / 收藏夹 / 标签栏 / ☆ ≡ / 扩展键栏 一起刷新 */
-        private void applyThemeToUi() {
+    private void applyThemeToUi() {
         if (mDrawerPanel != null) mDrawerPanel.reloadTheme();
-        // ★ 收藏夹常驻抽屉，不再判断 isExpanded()
         if (mSnippetMgr != null) mSnippetMgr.reloadTheme();
-        // ★ 原来是 render()：只重排标签，不重取主题快照、不重挂动效，
-        //   导致 ＋/☆/≡ 三个按钮的按压效果停在旧皮肤
         if (mSessionTabBar != null) mSessionTabBar.reloadTheme();
         applyThemeToExtraKeys();
         syncDrawerButtonHighlights();
     }
 
-
-    /** 供 DrawerPanel 切主题后触发统一套色 */
     public void applyThemeToUiFromDrawer() {
         applyThemeToUi();
     }
 
     /* ========================================================= */
-    /* ★ 底部 ☆ / ≡ ：导航专用（永不关闭抽屉）                    */
+    /* ★ 底部 ☆ / ≡                                             */
     /* ========================================================= */
 
-    /** 打开左抽屉并切到指定 Tab（openDrawer 幂等：已开时仅切页） */
     private void openDrawerTab(@NonNull String tabKey) {
         DrawerLayout drawer = getDrawer();
         if (drawer == null) {
@@ -495,11 +469,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         } else {
             Logger.logWarn(LOG_TAG, "DrawerPanel 未就绪，tabKey=" + tabKey);
         }
-        // ★ 此处不做同步：抽屉动画未结束时查到的仍是旧状态，会覆盖乐观高亮；
-        //   真正校正交给 onDrawerOpened / DrawerPanel.onTabChanged → syncDrawerButtonHighlights()
     }
 
-    /** 统一刷新 ☆ / ≡ 高亮：转发给 SessionTabBar（纯查询结果，不看面板展开） */
     private void syncDrawerButtonHighlights() {
         if (mSessionTabBar != null) mSessionTabBar.syncHighlights();
     }
@@ -509,8 +480,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (d == null || !d.isDrawerOpen(Gravity.LEFT)) return false;
         return mDrawerPanel != null && mDrawerPanel.isCurrentTab(tabKey);
     }
-
-    /* ============ ★ 供 SessionTabBar 调用的业务转发 ============ */
 
     public void openDrawerTabPublic(@NonNull String tabKey) {
         openDrawerTab(tabKey);
@@ -535,8 +504,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private void setMargins() {
-        // ★ 优化版布局已无 activity_termux_root_relative_layout，
-        //   现为 LinearLayout#activity_termux_root_frame；用 ViewGroup 接收避免依赖 RelativeLayout。
         ViewGroup frame = findViewById(R.id.activity_termux_root_frame);
         if (frame == null) {
             Logger.logWarn(LOG_TAG, "activity_termux_root_frame 未找到，跳过 margin 设置");
@@ -644,13 +611,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     /* ========================================================= */
-    /* ★ 扩展键栏主题联动：圆角 / 胶囊 / 描边全由 Theme 决定       */
+    /* ★ 扩展键栏主题联动                                        */
     /* ========================================================= */
 
-    /**
-     * 键栏容器背景与键面造型都只从 {@link Theme} 取值，控件侧不做任何「该不该圆」的判断。
-     * 内部已含 {@link ExtraKeysView#reload}，调用方无需再单独 reload。
-     */
     private void applyThemeToExtraKeys() {
         if (mExtraKeysView == null || mTermuxTerminalExtraKeys == null) return;
         Theme theme;
@@ -663,12 +626,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         mExtraKeysView.setButtonTextAllCaps(mProperties.shouldExtraKeysTextBeAllCaps());
         mExtraKeysView.reload(
                 mTermuxTerminalExtraKeys.getExtraKeysInfo(), mTerminalToolbarDefaultHeight);
-
-        // 容器背景：圆角基准同样由皮肤决定（胶囊皮肤给大圆角，直角皮肤给 0）
         mExtraKeysView.setBackground(
                 theme.surface(this, theme.pillButtons() ? Theme.RADIUS_LARGE : Theme.RADIUS_SMALL));
-
-        // reload 会 removeAllViews() 重建按钮，造型必须在其之后再套
         mExtraKeysView.applyTheme(
                 theme.color(Theme.TEXT),
                 theme.color(Theme.ON_ACCENT),
@@ -774,7 +733,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 10);
     }
 
-    /** 供 DrawerPanel「更多」页触发终端长按菜单的同一套动作 */
+    /** 供 DrawerPanel「设置」页触发终端长按菜单的同一套动作 */
     public boolean dispatchContextMenuAction(int id) {
         if (mContextMenu == null) return false;
         return mContextMenu.dispatchById(id);
@@ -785,32 +744,30 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         return getCurrentSession() != null;
     }
 
+    /** 供 DrawerPanel 渲染「设置」页 */
+    @Nullable
+    public TerminalContextMenu getTerminalContextMenu() {
+        return mContextMenu;
+    }
+
     /* ========================================================= */
-    /* ★ 长按菜单                                                */
+    /* ★ 菜单入口：长按 + 选中气泡「更多…」→ 抽屉「设置」页        */
     /* ========================================================= */
 
-    @Override
-    public void onCreateContextMenu(ContextMenu menu, View v, ContextMenuInfo info) {
-        if (mContextMenu != null) mContextMenu.build(menu);
+        private void setupTerminalLongPress() {
+        if (mTerminalView == null) return;
+        mTerminalView.setLongClickable(true);
+        // 入口 1：长按（未进入选区时）直接开抽屉「设置」页
+        mTerminalView.setOnLongClickListener(v -> {
+            openDrawerTab(TAB_MORE);
+            return true;
+        });
+        // ★ 入口 2：选中气泡「更多…」→ TerminalView.openTerminalMenu() → 此处回调
+        mTerminalView.setOnMoreMenuRequested(() -> openDrawerTab(TAB_MORE));
     }
 
-    @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        if (mTerminalView != null) mTerminalView.showContextMenu();
-        return false;
-    }
 
-    @Override
-    public boolean onContextItemSelected(MenuItem item) {
-        if (mContextMenu != null && mContextMenu.dispatch(item)) return true;
-        return super.onContextItemSelected(item);
-    }
 
-    @Override
-    public void onContextMenuClosed(Menu menu) {
-        super.onContextMenuClosed(menu);
-        if (mTerminalView != null) mTerminalView.onContextMenuClosed(menu);
-    }
 
     /* ========================================================= */
     /* 样式 / 权限 / 杂项                                        */
@@ -1040,7 +997,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mTermuxTerminalSessionActivityClient.onReloadActivityStyling();
         if (mTermuxTerminalViewClient != null) mTermuxTerminalViewClient.onReloadActivityStyling();
 
-        // ★ 键栏造型/配色随主题刷新（内部已含 reload，取代原手写 reload）
         applyThemeToExtraKeys();
         applyThemeToUi();
         if (mSessionTabBar != null) mSessionTabBar.render();
@@ -1065,7 +1021,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     @Override
     public void onBackPressed() {
         if (mSessionTabBar != null && mSessionTabBar.onBackPressed()) return;
-        // ★ 收藏夹挂抽屉后，关闭交给抽屉原生逻辑，不再有 collapse 分支
         if (getDrawer().isDrawerOpen(Gravity.LEFT)) {
             getDrawer().closeDrawers();
             return;
@@ -1089,3 +1044,4 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         return Math.round(dp * getResources().getDisplayMetrics().density);
     }
 }
+

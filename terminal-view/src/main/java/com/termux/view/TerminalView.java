@@ -1425,7 +1425,17 @@ public final class TerminalView extends View {
             return null;
         }
     }
+    @Nullable private Runnable mOnMoreMenuRequested;
 
+    /** 由 TermuxActivity 注册：选中气泡点「更多…」时回调，代替系统 ContextMenu */
+    public void setOnMoreMenuRequested(@Nullable Runnable r) {
+        mOnMoreMenuRequested = r;
+    }
+
+    /** 供 TextSelectionCursorController.ACTION_MORE 调用 */
+ public   void openTerminalMenu() {
+        if (mOnMoreMenuRequested != null) mOnMoreMenuRequested.run();
+    }
     public void startTextSelectionMode(MotionEvent event) {
         if (!requestFocus()) {
             return;

@@ -1,8 +1,6 @@
 package com.termux.app.terminal;
 
-import android.view.ContextMenu;
-import android.view.Menu;
-import android.view.MenuItem;
+import android.content.res.Resources;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -12,30 +10,59 @@ import com.termux.shared.data.DataUtils;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.TerminalView;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * 终端长按菜单：菜单长什么样 + 点了做什么，全部在这里。
+ * 菜单定义与动作分发（仅抽屉消费）。
  *
- * <p>★ 本类不持有 Context、不自己 startActivity，所有页面跳转委托给 NavigationHandle，
- * 因此彻底避免 "Calling startActivity() from outside of an Activity context
- * requires FLAG_ACTIVITY_NEW_TASK" 这类崩溃。
- * <p>★ dispatchById(int) 供抽屉 DrawerPanel 复用同一套动作，逻辑只有一份。
+ * <p>长按与选中气泡「更多…」都只负责打开抽屉「设置」Tab，
+ * 由 {@link DrawerPanel} 调用 {@link #getVisibleItems()} 渲染，
+ * 点击后经 {@link #dispatchById(int)} 分发。不注册、不构建系统 ContextMenu。
+ *
+ * <p>不持有 Context、不自己 startActivity；跳转统一委托 NavigationHandle。
  */
 public final class TerminalContextMenu {
 
-    static final int ID_SELECT_URL = 0;
-    static final int ID_SHARE_TRANSCRIPT = 1;
-    static final int ID_AUTOFILL_PW = 2;
-    static final int ID_RESET = 3;
-    static final int ID_KILL = 4;
-    static final int ID_STYLING = 5;
-    static final int ID_KEEP_SCREEN = 6;
-    static final int ID_HELP = 7;
-    static final int ID_SETTINGS = 8;
-    static final int ID_REPORT = 9;
-    static final int ID_SHARE_SELECTED = 10;
-    static final int ID_AUTOFILL_USER = 11;
-    static final int ID_TOGGLE_EXTRA_KEYS = 12;
-    static final int ID_TOGGLE_TAB_BAR = 13;
+    public static final int ID_SELECT_URL = 0;
+    public static final int ID_SHARE_TRANSCRIPT = 1;
+    public static final int ID_AUTOFILL_PW = 2;
+    public static final int ID_RESET = 3;
+    public static final int ID_KILL = 4;
+    public static final int ID_STYLING = 5;
+    public static final int ID_KEEP_SCREEN = 6;
+    public static final int ID_HELP = 7;
+    public static final int ID_SETTINGS = 8;
+    public static final int ID_REPORT = 9;
+    public static final int ID_SHARE_SELECTED = 10;
+    public static final int ID_AUTOFILL_USER = 11;
+    public static final int ID_TOGGLE_EXTRA_KEYS = 12;
+    public static final int ID_TOGGLE_TAB_BAR = 13;
+
+    /** 菜单项视图：抽屉唯一消费方，避免另维护一份清单。 */
+    public static final class Item {
+        public final int id;
+        public final String title;
+        public final boolean checkable;
+        public final boolean checked;
+
+        private Item(int id, String title, boolean checkable, boolean checked) {
+            this.id = id;
+            this.title = title;
+            this.checkable = checkable;
+            this.checked = checked;
+        }
+
+        /** 普通动作项。 */
+        static Item action(int id, String title) {
+            return new Item(id, title, false, false);
+        }
+
+        /** 开关项：checked 表达当前状态。 */
+        static Item toggle(int id, String title, boolean checked) {
+            return new Item(id, title, true, checked);
+        }
+    }
 
     private final TerminalView terminalView;
     private final TermuxTerminalViewClient viewClient;
@@ -65,173 +92,135 @@ public final class TerminalContextMenu {
         this.currentSession = currentSession;
     }
 
-    /* ---------------- 构建 ---------------- */
-
-    public void build(@NonNull ContextMenu menu) {
-        TerminalSession cur = currentSession.get();
-        if (cur == null) return;
-
-        boolean af = terminalView.isAutoFillEnabled();
-
-        menu.add(Menu.NONE, ID_SELECT_URL, Menu.NONE, R.string.action_select_url);
-        menu.add(Menu.NONE, ID_SHARE_TRANSCRIPT, Menu.NONE, R.string.action_share_transcript);
-
-        if (!DataUtils.isNullOrEmpty(terminalView.getStoredSelectedText())) {
-            menu.add(Menu.NONE, ID_SHARE_SELECTED, Menu.NONE, R.string.action_share_selected_text);
-        }
-
-        if (af) {
-            menu.add(Menu.NONE, ID_AUTOFILL_USER, Menu.NONE, R.string.action_autofill_username);
-            menu.add(Menu.NONE, ID_AUTOFILL_PW, Menu.NONE, R.string.action_autofill_password);
-        }
-
-        menu.add(Menu.NONE, ID_RESET, Menu.NONE, R.string.action_reset_terminal);
-
-        MenuItem kill =
-                menu.add(
-                        Menu.NONE,
-                        ID_KILL,
-                        Menu.NONE,
-                        terminalView
-                                .getResources()
-                                .getString(R.string.action_kill_process, cur.getPid()));
-        kill.setEnabled(cur.isRunning());
-
-        menu.add(Menu.NONE, ID_TOGGLE_EXTRA_KEYS, Menu.NONE, "快捷键栏（ESC/CTRL/ALT）")
-                .setCheckable(true)
-                .setChecked(extraKeys.isVisible());
-
-        menu.add(Menu.NONE, ID_TOGGLE_TAB_BAR, Menu.NONE, "Session 栏（会话标签）")
-                .setCheckable(true)
-                .setChecked(tabBar.isVisible());
-
-        menu.add(Menu.NONE, ID_STYLING, Menu.NONE, R.string.action_style_terminal);
-
-        menu.add(Menu.NONE, ID_KEEP_SCREEN, Menu.NONE, R.string.action_toggle_keep_screen_on)
-                .setCheckable(true)
-                .setChecked(terminalView.getKeepScreenOn());
-
-        menu.add(Menu.NONE, ID_HELP, Menu.NONE, R.string.action_open_help);
-        menu.add(Menu.NONE, ID_SETTINGS, Menu.NONE, R.string.action_open_settings);
-        menu.add(Menu.NONE, ID_REPORT, Menu.NONE, R.string.action_report_issue);
-    }
-
-    /* ---------------- 分发 + 执行 ---------------- */
-
-    public boolean dispatch(@NonNull MenuItem item) {
-        TerminalSession cur = currentSession.get();
-        switch (item.getItemId()) {
-            case ID_SELECT_URL:
-                viewClient.showUrlSelection();
-                return true;
-            case ID_SHARE_TRANSCRIPT:
-                viewClient.shareSessionTranscript();
-                return true;
-            case ID_SHARE_SELECTED:
-                viewClient.shareSelectedText();
-                return true;
-            case ID_AUTOFILL_USER:
-                terminalView.requestAutoFillUsername();
-                return true;
-            case ID_AUTOFILL_PW:
-                terminalView.requestAutoFillPassword();
-                return true;
-            case ID_RESET:
-                reset(cur);
-                return true;
-            case ID_KILL:
-                kill(cur);
-                return true;
-            case ID_TOGGLE_EXTRA_KEYS:
-                extraKeys.toggle();
-                return true;
-            case ID_TOGGLE_TAB_BAR:
-                tabBar.toggle();
-                return true;
-            case ID_STYLING:
-                styling.open();
-                return true;
-            case ID_KEEP_SCREEN:
-                toggleKeepScreenOn();
-                return true;
-            case ID_HELP:
-                nav.openHelp();
-                return true;
-            case ID_SETTINGS:
-                nav.openSettings();
-                return true;
-            case ID_REPORT:
-                viewClient.reportIssueFromTranscript();
-                return true;
-            default:
-                return false;
-        }
-    }
-
     /**
-     * ★ 供抽屉 DrawerPanel 按菜单 ID 直接触发同一套动作。
-     * 内部把 ID 转成对 dispatch 的等价调用，不重复实现逻辑。
+     * 当前上下文下的菜单项（仅返回应展示的项）。
+     *
+     * <p>每次调用实时读取会话、选区、AutoFill 和开关状态，不缓存快照；
+     * 不可用项直接不出现，而不是展示后置灰。
      */
+    public List<Item> getVisibleItems() {
+        List<Item> items = new ArrayList<>(14);
+
+        TerminalSession cur = currentSession.get();
+        boolean hasSession = cur != null;
+        boolean hasSelection = !DataUtils.isNullOrEmpty(terminalView.getStoredSelectedText());
+        boolean autoFillEnabled = terminalView.isAutoFillEnabled();
+        Resources res = terminalView.getResources();
+
+        // —— 会话相关 ——
+        if (hasSession) {
+            items.add(Item.action(ID_SELECT_URL, res.getString(R.string.action_select_url)));
+            items.add(Item.action(ID_SHARE_TRANSCRIPT, res.getString(R.string.action_share_transcript)));
+            items.add(Item.action(ID_RESET, res.getString(R.string.action_reset_terminal)));
+
+            String killTitle = res.getString(R.string.action_kill_process, cur.getPid());
+            if (cur.isRunning()) {
+                items.add(Item.action(ID_KILL, killTitle));
+            }
+
+            if (hasSelection) {
+                items.add(Item.action(ID_SHARE_SELECTED, res.getString(R.string.action_share_selected_text)));
+            }
+            if (autoFillEnabled) {
+                items.add(Item.action(ID_AUTOFILL_USER, res.getString(R.string.action_autofill_username)));
+                items.add(Item.action(ID_AUTOFILL_PW, res.getString(R.string.action_autofill_password)));
+            }
+        }
+
+        // —— 开关项 ——
+        items.add(Item.toggle(ID_TOGGLE_EXTRA_KEYS, "快捷键栏（ESC/CTRL/ALT）", extraKeys.isVisible()));
+        items.add(Item.toggle(ID_TOGGLE_TAB_BAR, "Session 栏（会话标签）", tabBar.isVisible()));
+        items.add(Item.toggle(ID_KEEP_SCREEN, res.getString(R.string.action_toggle_keep_screen_on),
+                terminalView.getKeepScreenOn()));
+
+        // —— 全局动作 ——
+        items.add(Item.action(ID_STYLING, res.getString(R.string.action_style_terminal)));
+        items.add(Item.action(ID_HELP, res.getString(R.string.action_open_help)));
+        items.add(Item.action(ID_SETTINGS, res.getString(R.string.action_open_settings)));
+        items.add(Item.action(ID_REPORT, res.getString(R.string.action_report_issue)));
+
+        return items;
+    }
+
+    /** 唯一动作分发入口：抽屉点击后调用。 */
     public boolean dispatchById(int id) {
         TerminalSession cur = currentSession.get();
+        boolean hasSession = cur != null;
+
         switch (id) {
             case ID_SELECT_URL:
+                if (!hasSession) return false;
                 viewClient.showUrlSelection();
                 return true;
+
             case ID_SHARE_TRANSCRIPT:
+                if (!hasSession) return false;
                 viewClient.shareSessionTranscript();
                 return true;
+
             case ID_SHARE_SELECTED:
+                if (!hasSession || DataUtils.isNullOrEmpty(terminalView.getStoredSelectedText())) return false;
                 viewClient.shareSelectedText();
                 return true;
+
             case ID_AUTOFILL_USER:
+                if (!hasSession || !terminalView.isAutoFillEnabled()) return false;
                 terminalView.requestAutoFillUsername();
                 return true;
+
             case ID_AUTOFILL_PW:
+                if (!hasSession || !terminalView.isAutoFillEnabled()) return false;
                 terminalView.requestAutoFillPassword();
                 return true;
+
             case ID_RESET:
+                if (!hasSession) return false;
                 reset(cur);
                 return true;
+
             case ID_KILL:
-                kill(cur);
+                if (!hasSession || !cur.isRunning()) return false;
+                nav.showKillConfirm(cur);
                 return true;
+
             case ID_TOGGLE_EXTRA_KEYS:
                 extraKeys.toggle();
                 return true;
+
             case ID_TOGGLE_TAB_BAR:
                 tabBar.toggle();
                 return true;
+
             case ID_STYLING:
                 styling.open();
                 return true;
+
             case ID_KEEP_SCREEN:
                 toggleKeepScreenOn();
                 return true;
+
             case ID_HELP:
                 nav.openHelp();
                 return true;
+
             case ID_SETTINGS:
                 nav.openSettings();
                 return true;
+
             case ID_REPORT:
                 viewClient.reportIssueFromTranscript();
                 return true;
+
             default:
                 return false;
         }
     }
 
-    private void reset(@Nullable TerminalSession s) {
-        if (s == null) return;
-        s.reset();
+    private void reset(@Nullable TerminalSession session) {
+        if (session == null) return;
+        session.reset();
         nav.toast(R.string.msg_terminal_reset, true);
         sessions.onReset();
-    }
-
-    private void kill(@Nullable TerminalSession s) {
-        if (s == null) return;
-        nav.showKillConfirm(s);
     }
 
     private void toggleKeepScreenOn() {
@@ -239,8 +228,6 @@ public final class TerminalContextMenu {
         terminalView.setKeepScreenOn(on);
         sessions.saveKeepScreenOn(on);
     }
-
-    /* ---------------- 把手接口 ---------------- */
 
     public interface ExtraKeysHandle {
         boolean isVisible();

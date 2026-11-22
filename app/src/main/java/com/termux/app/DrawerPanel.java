@@ -1,6 +1,5 @@
-package com.termux.app.terminal;
+package com.termux.app;
 
-import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.util.TypedValue;
@@ -13,7 +12,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import com.termux.shared.logger.Logger;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -21,80 +19,53 @@ import androidx.core.content.ContextCompat;
 import androidx.core.graphics.drawable.DrawableCompat;
 
 import com.termux.R;
-import com.termux.app.SnippetManager;
-import com.termux.app.TermuxActivity;
+import com.termux.app.terminal.InterceptHorizontalScrollView;
+import com.termux.app.terminal.TerminalContextMenu;
 import com.termux.app.terminal.theme.Theme;
 import com.termux.app.terminal.theme.ThemeMotion;
 import com.termux.app.terminal.theme.ThemeMotionPlayer;
 import com.termux.app.terminal.theme.ThemePreset;
 import com.termux.app.terminal.theme.ThemeStore;
-import com.termux.shared.termux.TermuxConstants;
+import com.termux.shared.logger.Logger;
 
 /**
- * ★ 左抽屉面板（Tab 化 + 界面主题管理器 + 收藏夹 + 更多菜单）
+ * 左抽屉面板（Tab 化 + 界面主题管理器 + 收藏夹 + 更多菜单）。
  *
- * 外观只调语义入口，不传圆角魔法数字、不判亮度、不写死色值/时长：
- *   mTheme.color(角色)                 —— 配色
- *   mTheme.page / tab / card / button  —— 层级背景，基准 dp 收口在 Theme 内
- *   ThemeMotionPlayer.attach(v, mTheme)—— 点击动效，效果由皮肤 motion() 决定
+ * <p>「设置」页直接渲染 TerminalContextMenu.getVisibleItems()，不重复维护菜单项；
+ * 长按与选中气泡「更多…」都只打开这一页，系统 ContextMenu 已彻底退役。
  *
- * ★ Tab 图标：TextView + compound drawable，与 SnippetManager.setBtnIcon 同一路径。
- * ★ Tab 栏自适应：≤ MAX_FIT_TABS 时 weight 均分铺满；超出自动横滑。
- *
- * ★★ 收藏夹只在此处挂载（buildSnippetPage），TermuxActivity 不再拆装视图树；
- *    SnippetManager 由构造期注入，不再通过 Activity 反向 getter 获取。
+ * <p>结构：Tab 表驱动（{@link #TABS}）+ 页面构建统一入口（{@link #renderPage}）。
+ * 页面方法只负责往传入的 LinearLayout 里塞内容，不关心滚动容器与主题底色。
  */
 public final class DrawerPanel {
 
+    // ==================== 常量 ====================
+
     private static final int TAB_ICON_SIZE_DP = 18;
-    private static final int TAB_PAD_H_DP     = 8;
-    private static final int TAB_PAD_V_DP     = 9;
-    private static final int TAB_MIN_W_DP     = 44;
+    private static final int TAB_PAD_H_DP = 8;
+    private static final int TAB_PAD_V_DP = 9;
+    private static final int TAB_MIN_W_DP = 44;
+    private static final int MAX_FIT_TABS = 5;
 
-    /** ★ 不超过这个数量就均分铺满、不启用横滑 */
-    private static final int MAX_FIT_TABS     = 5;
-
-    private static final int ICON_THEME   = R.drawable.ic_drawer_theme;
-    private static final int ICON_MORE    = R.drawable.ic_drawer_more;
+    private static final int ICON_THEME = R.drawable.ic_drawer_theme;
+    private static final int ICON_MORE = R.drawable.ic_drawer_more;
     private static final int ICON_SNIPPET = R.drawable.ic_drawer_snippet;
-    private static final int ICON_ABOUT   = R.drawable.ic_drawer_about;
+    private static final int ICON_ABOUT = R.drawable.ic_drawer_about;
+
+    /** Tab key 常量自持，不依赖 TermuxActivity 的可见性 */
+    public static final String TAB_THEME = "theme";
+    public static final String TAB_MORE = "more";
+    public static final String TAB_SNIPPET = "snippet";
+    public static final String TAB_ABOUT = "about";
 
     private static final String LOG_TAG = "DrawerPanel";
 
-    /* ================= Tab 定义（数组驱动） ================= */
-
-    private static final class TabDef {
-        final String title;
-        final String key;
-        final int icon;
-        final Runnable builder;
-
-        TabDef(String title, String key, int icon, Runnable builder) {
-            this.title = title;
-            this.key = key;
-            this.icon = icon;
-            this.builder = builder;
-        }
-    }
-
-    /** 增删 Tab 只改这里：≤5 个自动均分铺满，>5 个自动变横滑 */
-    private TabDef[] tabs() {
-        return new TabDef[] {
-                new TabDef("主题",   "theme",   ICON_THEME,   this::buildThemePage),
-                new TabDef("设置",   "more",    ICON_MORE,    this::buildMorePage),
-                new TabDef("收藏夹", "snippet", ICON_SNIPPET, this::buildSnippetPage),
-                new TabDef("关于",   "about",   ICON_ABOUT,   this::buildAboutPage),
-        };
-    }
-
-    /* ================= 成员 ================= */
+    // ==================== 字段 ====================
 
     private final TermuxActivity mActivity;
     private final View mRoot;
     private final LinearLayout mTabContainer;
     private final FrameLayout mContent;
-
-    /** ★ 构造期注入，不再反向依赖 Activity.getSnippetManager() */
     private final SnippetManager mSnippet;
 
     private Theme mTheme;
@@ -104,11 +75,11 @@ public final class DrawerPanel {
     private int mColorAccent;
 
     private View mSelectedTab;
-
-    private boolean mSnippetTabActive = false;
-
-    private String mCurrentTabKey = null;
+    private boolean mSnippetTabActive;
+    private String mCurrentTabKey;
     private Runnable mOnTabChanged;
+
+    // ==================== 构造 / 对外 API ====================
 
     public DrawerPanel(@NonNull TermuxActivity activity, @Nullable SnippetManager snippet) {
         mActivity = activity;
@@ -122,12 +93,9 @@ public final class DrawerPanel {
         mRoot = LayoutInflater.from(activity).inflate(R.layout.drawer_panel, null, false);
         mTabContainer = mRoot.findViewById(R.id.drawer_tab_container);
         mContent = mRoot.findViewById(R.id.drawer_content);
-
-        // ★ 去掉系统阴影，避免圆角外四角露出底色
         mRoot.setElevation(0f);
 
         applyPanel();
-
         buildTabs();
         setupVersion();
 
@@ -141,8 +109,6 @@ public final class DrawerPanel {
         return mRoot;
     }
 
-    /* ================= 供 TermuxActivity 查询 / 监听 Tab ================= */
-
     public void setOnTabChanged(Runnable r) {
         mOnTabChanged = r;
     }
@@ -155,39 +121,22 @@ public final class DrawerPanel {
         return mCurrentTabKey;
     }
 
-    private void notifyTabChanged(String key) {
-        mCurrentTabKey = key;
-        if (mOnTabChanged != null) {
-            mOnTabChanged.run();
+    /** 设置页每次打开都重建，保证选中态与会话状态实时。 */
+    public void refreshCurrentTab() {
+        if (TAB_MORE.equals(mCurrentTabKey)) {
+            showMorePage();
         }
     }
 
-    /* ================= 配色 / 外观 ================= */
-
-    private void applyColors() {
-        mTheme = ThemeStore.get(mActivity);
-        mColorText       = mTheme.textPrimary();
-        mColorTextSec    = mTheme.textSecondary();
-        mColorIcon       = mTheme.color(Theme.ICON);
-        mColorAccent     = mTheme.accent();
-    }
-
-    /** ★ 一行拿到抽屉根背景：材质/圆角/描边全在 Theme 里决定 */
-    private void applyPanel() {
-        mRoot.setBackground(mTheme.page(mActivity));
-    }
-
-    /** ★ 供 TermuxActivity 切主题后调用：重新取色并重绘整个抽屉 */
     public void reloadTheme() {
         applyColors();
         applyPanel();
 
-        // ★ 切主题过渡：时长/是否启用都来自皮肤，控件不写死
-        ThemeMotion m = mTheme.motion();
-        if (m.animateThemeSwitch && m.themeSwitchDurationMs > 0) {
+        ThemeMotion motion = mTheme.motion();
+        if (motion.animateThemeSwitch && motion.themeSwitchDurationMs > 0) {
             mRoot.animate().cancel();
             mRoot.setAlpha(0.6f);
-            mRoot.animate().setDuration(m.themeSwitchDurationMs).alpha(1f).start();
+            mRoot.animate().setDuration(motion.themeSwitchDurationMs).alpha(1f).start();
         }
 
         setupVersion();
@@ -197,101 +146,9 @@ public final class DrawerPanel {
         } else if (mTabContainer.getChildCount() > 0) {
             mTabContainer.getChildAt(0).performClick();
         }
-        // ★ 收藏夹常驻抽屉，主题变化后无条件刷新，不再判断 isExpanded()
         if (mSnippet != null) {
             mSnippet.reloadTheme();
         }
-    }
-
-    /* ================= 装配 ================= */
-
-    private void setupVersion() {
-        TextView version = mRoot.findViewById(R.id.drawer_version);
-        if (version == null) return;
-        String text = "Termux";
-        try {
-            text += " · " + mActivity.getPackageManager()
-                    .getPackageInfo(mActivity.getPackageName(), 0).versionName;
-        } catch (Exception ignored) {
-        }
-        version.setText(text);
-        version.setTextColor(mColorTextSec);
-    }
-
-    /**
-     * ★ 构建 Tab 栏：
-     *   条目 ≤ MAX_FIT_TABS → weight 均分铺满、容器 MATCH_PARENT；
-     *   条目 > MAX_FIT_TABS → 容器回退 wrap_content，由外层 HSV 提供横滑。
-     */
-    private void buildTabs() {
-        mTabContainer.removeAllViews();
-        mSelectedTab = null;
-        mCurrentTabKey = null;
-
-        TabDef[] defs = tabs();
-        final boolean fit = defs.length <= MAX_FIT_TABS;
-
-        ViewGroup.LayoutParams containerLp = mTabContainer.getLayoutParams();
-        if (containerLp != null) {
-            containerLp.width = fit
-                    ? ViewGroup.LayoutParams.MATCH_PARENT
-                    : ViewGroup.LayoutParams.WRAP_CONTENT;
-            mTabContainer.setLayoutParams(containerLp);
-        }
-        mTabContainer.setWeightSum(fit ? defs.length : 0f);
-
-        for (TabDef def : defs) {
-            final TextView tab = new TextView(mActivity);
-            tab.setText("");
-            tab.setTextSize(13f);
-            tab.setGravity(Gravity.CENTER);
-            tab.setClickable(true);
-            tab.setFocusable(true);
-            tab.setIncludeFontPadding(false);
-            tab.setMinWidth(dp(TAB_MIN_W_DP));
-            tab.setPadding(dp(TAB_PAD_H_DP), dp(TAB_PAD_V_DP), dp(TAB_PAD_H_DP), dp(TAB_PAD_V_DP));
-            tab.setTag(def.key);
-            tab.setContentDescription(def.title);
-
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    fit ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (fit) lp.weight = 1;
-            lp.setMarginStart(dp(4));
-            lp.setMarginEnd(dp(4));
-
-            final String tabKey = def.key;
-            final Runnable pageBuilder = def.builder;
-            tab.setOnClickListener(v -> {
-                mSnippetTabActive = "snippet".equals(tabKey);
-                selectTab(tab);
-                pageBuilder.run();
-                notifyTabChanged(tabKey);
-            });
-            // ★ 动效交给 Player：效果/时长由皮肤 motion() 决定，NONE 时零开销
-            ThemeMotionPlayer.attach(tab, mTheme);
-
-            setTabIcon(tab, def.icon, mColorIcon);
-            tab.setBackground(tabBackground(false));
-            mTabContainer.addView(tab, lp);
-        }
-    }
-
-    /** ★ Tab 背景：层级语义由 Theme 决定，选中态只换图标色 */
-    private Drawable tabBackground(boolean selected) {
-        return mTheme.tab(mActivity);
-    }
-
-    /** ★ 与 SnippetManager.setBtnIcon 同一写法 */
-    private void setTabIcon(@NonNull TextView tab, int iconRes, int color) {
-        Drawable d = ContextCompat.getDrawable(mActivity, iconRes);
-        if (d == null) return;
-        d = DrawableCompat.wrap(d).mutate();
-        DrawableCompat.setTint(d, color);
-        int size = dp(TAB_ICON_SIZE_DP);
-        d.setBounds(0, 0, size, size);
-        tab.setCompoundDrawables(null, null, d, null);
-        tab.setCompoundDrawablePadding(0);
     }
 
     public void openTab(@NonNull String key) {
@@ -307,85 +164,178 @@ public final class DrawerPanel {
         }
     }
 
-    private void selectTab(@NonNull View tab) {
-        if (mSelectedTab != null) {
-            mSelectedTab.setSelected(false);
-            mSelectedTab.setBackground(tabBackground(false));
-            if (mSelectedTab instanceof TextView) {
-                setTabIcon((TextView) mSelectedTab, iconForTag(mSelectedTab), mColorIcon);
-            }
-        }
-        mSelectedTab = tab;
-        tab.setSelected(true);
-        tab.setBackground(tabBackground(true));
-        if (tab instanceof TextView) {
-            setTabIcon((TextView) tab, iconForTag(tab), mColorAccent);
-        }
+    // ==================== Tab 表驱动 ====================
 
-        tab.post(() -> {
-            View parent = tab.getParent() instanceof View ? (View) tab.getParent() : null;
-            View scroller = parent != null && parent.getParent() instanceof View
-                    ? (View) parent.getParent() : null;
-            if (!(scroller instanceof InterceptHorizontalScrollView)) return;
-            if (tab.getRight() <= scroller.getWidth()) return;
-            int target = Math.max(tab.getLeft() - dp(16), 0);
-            ((InterceptHorizontalScrollView) scroller).smoothScrollTo(target, 0);
+    /** Tab 定义：加一页只需在此表加一行 + 写一个 show 方法 */
+    private enum Tab {
+        THEME(TAB_THEME, "主题", ICON_THEME),
+        MORE(TAB_MORE, "设置", ICON_MORE),
+        SNIPPET(TAB_SNIPPET, "收藏夹", ICON_SNIPPET),
+        ABOUT(TAB_ABOUT, "关于", ICON_ABOUT);
+
+        final String key;
+        final String title;
+        final int icon;
+
+        Tab(String key, String title, int icon) {
+            this.key = key;
+            this.title = title;
+            this.icon = icon;
+        }
+    }
+
+    private void buildTabs() {
+        mTabContainer.removeAllViews();
+        mSelectedTab = null;
+        mCurrentTabKey = null;
+
+        Tab[] defs = Tab.values();
+        boolean fit = defs.length <= MAX_FIT_TABS;
+
+        ViewGroup.LayoutParams containerLp = mTabContainer.getLayoutParams();
+        if (containerLp != null) {
+            containerLp.width = fit
+                    ? ViewGroup.LayoutParams.MATCH_PARENT
+                    : ViewGroup.LayoutParams.WRAP_CONTENT;
+            mTabContainer.setLayoutParams(containerLp);
+        }
+        mTabContainer.setWeightSum(fit ? defs.length : 0f);
+
+        for (Tab def : defs) {
+            TextView tab = newTabView(def);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    fit ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (fit) lp.weight = 1;
+            lp.setMarginStart(dp(TAB_PAD_H_DP / 2f));
+            lp.setMarginEnd(dp(TAB_PAD_H_DP / 2f));
+            mTabContainer.addView(tab, lp);
+        }
+    }
+
+    @NonNull
+    private TextView newTabView(@NonNull Tab def) {
+        TextView tab = new TextView(mActivity);
+        tab.setText("");
+        tab.setTextSize(13f);
+        tab.setGravity(Gravity.CENTER);
+        tab.setClickable(true);
+        tab.setFocusable(true);
+        tab.setIncludeFontPadding(false);
+        tab.setMinWidth(dp(TAB_MIN_W_DP));
+        tab.setPadding(dp(TAB_PAD_H_DP), dp(TAB_PAD_V_DP), dp(TAB_PAD_H_DP), dp(TAB_PAD_V_DP));
+        tab.setTag(def.key);
+        tab.setContentDescription(def.title);
+        ThemeMotionPlayer.attach(tab, mTheme);
+        setTabIcon(tab, def.icon, mColorIcon);
+        tab.setBackground(selectedBackground(false));
+
+        tab.setOnClickListener(v -> {
+            mSnippetTabActive = Tab.SNIPPET.key.equals(def.key);
+            selectTab(tab);
+            dispatchPage(def);
+            notifyTabChanged(def.key);
+        });
+        return tab;
+    }
+
+    /** Tab → 页面分发。新增页面只需在此加一个分支。 */
+    private void dispatchPage(@NonNull Tab tab) {
+        switch (tab) {
+            case THEME:
+                showThemePage();
+                break;
+            case MORE:
+                showMorePage();
+                break;
+            case SNIPPET:
+                showSnippetPage();
+                break;
+            case ABOUT:
+                showAboutPage();
+                break;
+        }
+    }
+
+    private void notifyTabChanged(@NonNull String key) {
+        mCurrentTabKey = key;
+        if (mOnTabChanged != null) {
+            mOnTabChanged.run();
+        }
+    }
+
+    // ==================== 页面：统一构建入口 ====================
+
+    /**
+     * 页面构建唯一入口：负责建页容器、套主题底色、包滚动、挂到内容区。
+     * 各 show 方法只需往传入的 LinearLayout 里塞内容。
+     */
+    private void renderPage(@NonNull PageBuilder builder) {
+        LinearLayout page = new LinearLayout(mActivity);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(4), dp(4), dp(4), dp(4));
+        page.setBackground(mTheme.card(mActivity));
+
+        builder.build(page);
+
+        ScrollView scroller = new ScrollView(mActivity);
+        scroller.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        scroller.addView(page);
+
+        mContent.removeAllViews();
+        mContent.addView(scroller);
+    }
+
+    /** 直接挂整块视图的页面（收藏夹用，不套卡片底色） */
+    private void renderView(@NonNull View view) {
+        mContent.removeAllViews();
+        mContent.addView(view);
+    }
+
+    private interface PageBuilder {
+        void build(@NonNull LinearLayout page);
+    }
+
+    // ==================== 页面：设置 ====================
+
+    private void showMorePage() {
+        TerminalContextMenu menu = mActivity.getTerminalContextMenu();
+
+        renderPage(page -> {
+            if (menu == null) {
+                page.addView(makeText("菜单不可用", 13, false));
+            } else {
+                for (TerminalContextMenu.Item item : menu.getVisibleItems()) {
+                    page.addView(item.checkable
+                            ? makeToggle(item.title, item.checked, v -> act(item.id))
+                            : makeButton(item.title, v -> act(item.id)));
+                }
+            }
+
+            if (!mActivity.hasCurrentSession()) {
+                page.addView(makeText("（当前无会话，会话相关项已隐藏）", 12, false));
+            }
         });
     }
 
-    private int iconForTag(@NonNull View tab) {
-        Object tag = tab.getTag();
-        for (TabDef def : tabs()) {
-            if (def.key.equals(tag)) return def.icon;
-        }
-        return ICON_THEME;
-    }
-
-    /* ================= 页面 ================= */
-
-    private void buildMorePage() {
-        LinearLayout page = newPage();
-        boolean has = mActivity.hasCurrentSession();
-
-        page.addView(makeButton("选择 URL", v -> act(TerminalContextMenu.ID_SELECT_URL)));
-        page.addView(makeButton("分享转写", v -> act(TerminalContextMenu.ID_SHARE_TRANSCRIPT)));
-        page.addView(makeButton("重置终端", v -> act(TerminalContextMenu.ID_RESET)));
-        page.addView(makeButton("杀掉进程", v -> act(TerminalContextMenu.ID_KILL)));
-        page.addView(makeButton("快捷键栏",
-                v -> act(TerminalContextMenu.ID_TOGGLE_EXTRA_KEYS)));
-        page.addView(makeButton("Session栏",
-                v -> act(TerminalContextMenu.ID_TOGGLE_TAB_BAR)));
-        page.addView(makeButton("终端样式", v -> act(TerminalContextMenu.ID_STYLING)));
-        page.addView(makeButton("保持亮屏", v -> act(TerminalContextMenu.ID_KEEP_SCREEN)));
-        page.addView(makeButton("帮助", v -> act(TerminalContextMenu.ID_HELP)));
-        page.addView(makeButton("设置", v -> act(TerminalContextMenu.ID_SETTINGS)));
-        page.addView(makeButton("反馈问题", v -> act(TerminalContextMenu.ID_REPORT)));
-
-        if (!has) {
-            page.addView(makeText("（当前无会话，部分项不可用）", 12, false));
-        }
-        showPage(page);
-    }
-
-    private void act(int menuId) {
-        if (!mActivity.hasCurrentSession()) {
-            Toast.makeText(mActivity, "还没有会话", Toast.LENGTH_SHORT).show();
-            return;
-        }
+    private void act(int id) {
+        TerminalContextMenu menu = mActivity.getTerminalContextMenu();
+        if (menu == null) return;
         closeDrawer();
-        mActivity.dispatchContextMenuAction(menuId);
+        if (!menu.dispatchById(id)) {
+            Toast.makeText(mActivity, "该操作当前不可用", Toast.LENGTH_SHORT).show();
+        }
     }
 
-    private void buildThemePage() {
-        LinearLayout page = newPage();
+    // ==================== 页面：主题 ====================
 
-        LinearLayout options = new LinearLayout(mActivity);
-        options.setOrientation(LinearLayout.VERTICAL);
-        for (int i = 0; i < ThemePreset.count(); i++) {
-            options.addView(makeThemeOption(i, ThemePreset.get(i).name));
-        }
-        page.addView(options);
-        showPage(page);
+    private void showThemePage() {
+        renderPage(page -> {
+            for (int i = 0; i < ThemePreset.count(); i++) {
+                page.addView(makeThemeOption(i, ThemePreset.get(i).name));
+            }
+        });
     }
 
     private View makeThemeOption(int index, String label) {
@@ -398,9 +348,8 @@ public final class DrawerPanel {
         tv.setText(label);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tv.setTextColor(mColorText);
-        tv.setLayoutParams(new LinearLayout.LayoutParams(
+        option.addView(tv, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        option.addView(tv);
 
         View indicator = new View(mActivity);
         int size = dp(18);
@@ -418,16 +367,13 @@ public final class DrawerPanel {
             ThemeStore.select(mActivity, index);
             mActivity.applyThemeToUiFromDrawer();
         });
-        // ★ 皮肤条目也吃动效（果冻/拉伸皮肤下切换更跟手）
         ThemeMotionPlayer.attach(option, mTheme);
         return option;
     }
 
-    /**
-     * ★ 收藏夹页：面板由注入的 SnippetManager 提供，
-     *   复用同一实例（buildPanel 内部需 return mPanel），切 Tab 不重复建树。
-     */
-    private void buildSnippetPage() {
+    // ==================== 页面：收藏夹 ====================
+
+    private void showSnippetPage() {
         try {
             if (mSnippet == null) {
                 throw new IllegalStateException("SnippetManager 未注入");
@@ -448,37 +394,110 @@ public final class DrawerPanel {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
 
-            mContent.removeAllViews();
-            mContent.addView(host);
+            renderView(host);
         } catch (Throwable t) {
             Logger.logWarn(LOG_TAG, "收藏夹加载失败: " + t.getMessage());
             mSnippetTabActive = false;
-            LinearLayout page = newPage();
-            page.addView(makeText("收藏夹", 16, true));
-            page.addView(makeText("收藏夹加载失败：\n" + t.getMessage(), 13, false));
-            showPage(page);
+            renderPage(page -> {
+                page.addView(makeText("收藏夹", 16, true));
+                page.addView(makeText("收藏夹加载失败：\n" + t.getMessage(), 13, false));
+            });
         }
     }
 
-    private void buildAboutPage() {
-        LinearLayout page = newPage();
-        page.addView(makeText("关于 Termux", 16, true));
-        page.addView(makeText("终端 · Session 标签栏 · 收藏夹\n\n定制构建", 13, false));
-        showPage(page);
+    // ==================== 页面：关于 ====================
+
+    private void showAboutPage() {
+        renderPage(page -> {
+            page.addView(makeText("关于 Termux", 16, true));
+            page.addView(makeText("终端 · Session 标签栏 · 收藏夹\n\n定制构建", 13, false));
+        });
     }
 
-    /** 保留备用：当前「终端样式」按钮走 act(ID_STYLING)，暂未调用。 */
-    @SuppressWarnings("unused")
-    private void openStyling() {
-        Intent intent = new Intent();
-        intent.setClassName(
-                TermuxConstants.TERMUX_STYLING_PACKAGE_NAME,
-                TermuxConstants.TERMUX_STYLING_APP.TERMUX_STYLING_ACTIVITY_NAME);
+    // ==================== Tab 选中态 ====================
+
+    private void selectTab(@NonNull View tab) {
+        if (mSelectedTab != null) {
+            mSelectedTab.setSelected(false);
+            mSelectedTab.setBackground(selectedBackground(false));
+            if (mSelectedTab instanceof TextView) {
+                setTabIcon((TextView) mSelectedTab, iconForTag(mSelectedTab), mColorIcon);
+            }
+        }
+        mSelectedTab = tab;
+        tab.setSelected(true);
+        tab.setBackground(selectedBackground(true));
+        if (tab instanceof TextView) {
+            setTabIcon((TextView) tab, iconForTag(tab), mColorAccent);
+        }
+
+        tab.post(() -> {
+            View parent = tab.getParent() instanceof View ? (View) tab.getParent() : null;
+            View scroller = parent != null && parent.getParent() instanceof View
+                    ? (View) parent.getParent() : null;
+            if (!(scroller instanceof InterceptHorizontalScrollView)) return;
+            if (tab.getRight() <= scroller.getWidth()) return;
+            int target = Math.max(tab.getLeft() - dp(16), 0);
+            ((InterceptHorizontalScrollView) scroller).smoothScrollTo(target, 0);
+        });
+    }
+
+    /** 不调用 Theme 不存在的方法，直接用现有 drawable 区分选中态 */
+    private Drawable selectedBackground(boolean selected) {
+        Drawable base = mTheme.tab(mActivity);
+        if (!selected) return base;
         try {
-            mActivity.startActivity(intent);
-        } catch (Exception e) {
-            Toast.makeText(mActivity, "未安装 Termux:Styling", Toast.LENGTH_SHORT).show();
+            Drawable button = mTheme.button(mActivity);
+            if (button != null) return button;
+        } catch (Throwable ignored) {
         }
+        return base;
+    }
+
+    private void setTabIcon(@NonNull TextView tab, int iconRes, int color) {
+        Drawable d = ContextCompat.getDrawable(mActivity, iconRes);
+        if (d == null) return;
+        d = DrawableCompat.wrap(d).mutate();
+        DrawableCompat.setTint(d, color);
+        int size = dp(TAB_ICON_SIZE_DP);
+        d.setBounds(0, 0, size, size);
+        tab.setCompoundDrawables(null, null, d, null);
+        tab.setCompoundDrawablePadding(0);
+    }
+
+    private int iconForTag(@NonNull View tab) {
+        Object tag = tab.getTag();
+        for (Tab def : Tab.values()) {
+            if (def.key.equals(tag)) return def.icon;
+        }
+        return ICON_THEME;
+    }
+
+    // ==================== 主题 / 版本 ====================
+
+    private void applyColors() {
+        mTheme = ThemeStore.get(mActivity);
+        mColorText = mTheme.textPrimary();
+        mColorTextSec = mTheme.textSecondary();
+        mColorIcon = mTheme.color(Theme.ICON);
+        mColorAccent = mTheme.accent();
+    }
+
+    private void applyPanel() {
+        mRoot.setBackground(mTheme.page(mActivity));
+    }
+
+    private void setupVersion() {
+        TextView version = mRoot.findViewById(R.id.drawer_version);
+        if (version == null) return;
+        String text = "Termux";
+        try {
+            text += " · " + mActivity.getPackageManager()
+                    .getPackageInfo(mActivity.getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        version.setText(text);
+        version.setTextColor(mColorTextSec);
     }
 
     private void closeDrawer() {
@@ -487,24 +506,7 @@ public final class DrawerPanel {
         }
     }
 
-    /* ================= UI 零件 ================= */
-
-    private LinearLayout newPage() {
-        LinearLayout page = new LinearLayout(mActivity);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(4), dp(4), dp(4), dp(4));
-        page.setBackground(mTheme.card(mActivity));      // ★ 无参，层级由 Theme 决定
-        return page;
-    }
-
-    private void showPage(@NonNull View page) {
-        ScrollView scroller = new ScrollView(mActivity);
-        scroller.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        scroller.addView(page);
-        mContent.removeAllViews();
-        mContent.addView(scroller);
-    }
+    // ==================== UI 零件（全文件唯一一份） ====================
 
     private TextView makeText(String text, float sizeSp, boolean bold) {
         TextView view = new TextView(mActivity);
@@ -521,18 +523,51 @@ public final class DrawerPanel {
         TextView view = new TextView(mActivity);
         view.setText(text);
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        view.setGravity(Gravity.CENTER);
+        view.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         view.setPadding(dp(12), dp(10), dp(12), dp(10));
         view.setTextColor(mColorAccent);
-        view.setBackground(mTheme.button(mActivity));    // ★ 无参，胶囊皮肤自动生效
+        view.setBackground(mTheme.button(mActivity));
         view.setOnClickListener(listener);
-        // ★ 动效交给 Player：删掉原手写 setOnTouchListener，效果由皮肤决定
         ThemeMotionPlayer.attach(view, mTheme);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.setMargins(0, dp(8), 0, 0);
         view.setLayoutParams(params);
         return view;
+    }
+
+    private View makeToggle(String text, boolean on, View.OnClickListener listener) {
+        LinearLayout row = new LinearLayout(mActivity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        row.setBackground(mTheme.button(mActivity));
+        row.setOnClickListener(listener);
+        ThemeMotionPlayer.attach(row, mTheme);
+
+        TextView tv = new TextView(mActivity);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tv.setTextColor(mColorText);
+        tv.setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
+        row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        View box = new View(mActivity);
+        int size = dp(18);
+        box.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable.GradientDrawable();
+        g.setCornerRadius(dp(3));
+        g.setStroke(dp(2), on ? mColorAccent : mColorIcon);
+        g.setColor(on ? mColorAccent : 0);
+        box.setBackground(g);
+        row.addView(box);
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, dp(8), 0, 0);
+        row.setLayoutParams(params);
+        return row;
     }
 
     private int dp(float value) {
