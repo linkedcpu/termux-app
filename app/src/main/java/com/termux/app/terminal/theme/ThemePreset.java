@@ -14,7 +14,8 @@ import java.util.List;
  *   <li>{@link #SCRIM_NONE} —— 显式「不要蒙层」（全透明），等同于传入 0x00000000
  * </ul>
  *
- * 不再用 0 表示「自动」，避免与「全透明」歧义。
+ * <p>★ 护眼配色 20 套 = TerminalColorsWriter 的 20 个 key（浅色 11 + 深色 9）一一对应。
+ * ★ 形状 20 档各用一次；材质 20 种（含 NONE）各用一次，不重复。
  */
 public final class ThemePreset {
 
@@ -66,10 +67,8 @@ public final class ThemePreset {
             Boolean forceDark) {
         this.name = name != null ? name : "theme";
         this.bg = bg;
-        // 不再吞掉 0：保留皮肤意图；「未设置」由 UNSET 表达
         this.surface = surface;
         this.accent = accent;
-        // 历史调用习惯传 0 表示「自动」，归一为 UNSET；SCRIM_NONE / 半透值原样保留
         this.scrim = (scrim == 0) ? UNSET : scrim;
         this.terminalScheme = terminalScheme;
         this.shape = shape != null ? shape : ThemeShape.classic();
@@ -89,251 +88,266 @@ public final class ThemePreset {
     }
 
     /* ============================================================
-     * ★ 最优预设组：日用 8 + 特色 4 + 全透明 1 + Ubuntu 1
-     *   + Apple 2 + Windows 2 + Windows XP 1 = 19 套
-     *   · 无重名；index 稳定；只追加不插队
-     *   · 浓度 0.04~0.10（日用）/ 0.18~0.30（验证）；格子 20~40dp
-     *   · 描边 ≤0.5dp（日用）/ 1~2.5dp（漫画风）
-     *   · accent 与 bg 明度差足；forceDark 仅全透明需要
+     * ★ 护眼配色 20 套：浅色 11（index 0..10）+ 深色 9（index 11..19）
+     *   terminalScheme 一一对应 TerminalColorsWriter 的 20 个 key。
+     *
+     *   形状 20 档各用一次：
+     *     浅色 11 = classic / manga / flat / pill / soft / outline
+     *              / softGlass / outlineGlass / ultraGlass / mangaGlass / glass
+     *     深色 9  = deepGlass / flatGlass / pillGlass / textured
+     *              / flatTextured / pillTextured / glassTextured
+     *              / deepGlassTextured / softTextured
+     *   材质 20 种（含 NONE）各用一次：
+     *     浅色 11 = NONE / DOT / GRID / DIAGONAL / CHECKER / NOISE
+     *              / CIRCLES / BRICK / CROSS / HASH / DOTGRID
+     *     深色 9  = WAVE / TRIANGLE / HEXAGON / SCALE / STAR
+     *              / CROSSBRICK / STRIPE_V / DIAMOND / ZIGZAG
+     *   浓度 0.04~0.10；格子 20~40dp；浅色深蒙层、深色轻蒙层。
      * ============================================================ */
     @SuppressWarnings("SpellCheckingInspection")
     public static final ThemePreset[] ALL = {
-        /* ---- 日用 · 浅色 4 ---- */
-        // 0 浅色：最中性，无材质，日常默认
+        /* ================= 浅色系 11（index 0..10） ================= */
+
+        // 00 classic —— NONE
         new ThemePreset(
-                "浅色",
-                0xfff7f7f5,
-                0xffffffff,
-                0xff3a8b52,
+                "豆青浅绿",
+                0xffc9dccb,
+                0xffd7e6d8,
+                0xff3f6b4d,
                 0xe6000000,
-                "light",
+                "bean-green-light",
                 ThemeShape.classic(),
                 ThemeTexture.none(),
                 ThemeMotion.standard()),
 
-        // 1 纸感浅色：暖白底 + 淡点阵，长时间阅读不刺眼
+        // 01 manga —— DOT
         new ThemePreset(
-                "纸感浅色",
-                0xfff7f5f0,
-                0xfffdfbf7,
-                0xff4a7a6f,
+                "米纸浅黄",
+                0xfff2ead4,
+                0xfff8f2e4,
+                0xff8a7a4a,
                 0xe6000000,
-                "light",
-                new ThemeShape(1.0f, 0.5f, false, 0f, 32f),
-                ThemeTexture.dot(0.05f),
+                "paper-cream-light",
+                ThemeShape.manga(),
+                ThemeTexture.dot(0.06f),
                 ThemeMotion.standard()),
 
-        // 2 奶油纸面：马卡龙奶油底 + 网格，浅色里最温润
+        // 02 flat —— GRID
         new ThemePreset(
-                "奶油纸面",
-                0xfff7f1e4,
-                0xfffdf9f0,
-                0xffc9962f,
-                0xeb000000,
-                "light",
-                new ThemeShape(0.6f, 0.5f, false, 0f, 36f),
+                "鼠尾浅灰",
+                0xffe5e7d8,
+                0xffeff1e6,
+                0xff5f7a4a,
+                0xe6000000,
+                "sage-gray-light",
+                ThemeShape.flat(),
                 ThemeTexture.grid(0.05f),
                 ThemeMotion.standard()),
 
-        // 3 薄荷噪点：胶片颗粒感，浓度压到最低才不脏
+        // 03 pill —— DIAGONAL
         new ThemePreset(
-                "薄荷噪点",
-                0xffeef4ec,
-                0xfff6faf6,
-                0xff4f8a63,
-                0xeb000000,
-                "light",
-                new ThemeShape(1.0f, 0f, false, 0f, 20f),
+                "暖砂浅棕",
+                0xffe8e0cc,
+                0xfff2ecdd,
+                0xff8a6a3a,
+                0xe6000000,
+                "sand-warm-light",
+                ThemeShape.pill(),
+                ThemeTexture.diagonal(0.06f),
+                ThemeMotion.standard()),
+
+        // 04 soft —— CHECKER
+        new ThemePreset(
+                "雾青浅灰",
+                0xffe9eeea,
+                0xfff3f6f3,
+                0xff3f7a6a,
+                0xe6000000,
+                "mist-cyan-light",
+                ThemeShape.soft(),
+                ThemeTexture.checker(0.05f),
+                ThemeMotion.standard()),
+
+        // 05 outline —— NOISE
+        new ThemePreset(
+                "薄荷浅绿",
+                0xffe2ece4,
+                0xfff0f6f1,
+                0xff4a7a5a,
+                0xe6000000,
+                "mint-light",
+                ThemeShape.outline(),
                 ThemeTexture.noise(0.06f),
                 ThemeMotion.standard()),
 
-        /* ---- 日用 · 暗色 4 ---- */
-        // 4 深色：中性暗底，日常默认
+        // 06 softGlass(8) —— CIRCLES
         new ThemePreset(
-                "深色",
-                0xff1e1f22,
-                0xff2a2c31,
-                0xff5cc97a,
+                "奶白浅黄",
+                0xfff4eddd,
+                0xfffaf5e9,
+                0xff8a7744,
+                0xe6000000,
+                "cream-light",
+                ThemeShape.softGlass(8f),
+                ThemeTexture.circles(0.05f),
+                ThemeMotion.standard()),
+
+        // 07 outlineGlass(10) —— BRICK
+        new ThemePreset(
+                "拿铁浅棕",
+                0xffebe2d2,
+                0xfff5efe3,
+                0xff8a6a3c,
+                0xe6000000,
+                "latte-light",
+                ThemeShape.outlineGlass(10f),
+                ThemeTexture.brick(0.05f),
+                ThemeMotion.standard()),
+
+        // 08 ultraGlass(14) —— CROSS
+        new ThemePreset(
+                "橄榄浅绿",
+                0xffdfe4cd,
+                0xffeaeecf,
+                0xff5f7a3a,
+                0xe6000000,
+                "olive-light",
+                ThemeShape.ultraGlass(14f),
+                ThemeTexture.cross(0.06f),
+                ThemeMotion.standard()),
+
+        // 09 mangaGlass(10) —— HASH
+        new ThemePreset(
+                "海盐浅青",
+                0xffe4eae8,
+                0xfff0f4f2,
+                0xff3a6f68,
+                0xe6000000,
+                "sea-salt-light",
+                ThemeShape.mangaGlass(10f),
+                ThemeTexture.hash(0.05f),
+                ThemeMotion.standard()),
+
+        // 10 glass(8) —— DOTGRID
+        new ThemePreset(
+                "乌班图灰",
+                0xfff4f1ea,
+                0xfffaf8f3,
+                0xffc45508,
+                0xe6000000,
+                "ubuntu-light",
+                ThemeShape.glass(8f),
+                ThemeTexture.dotgrid(0.05f),
+                ThemeMotion.standard()),
+
+        /* ================= 深色系 9（index 11..19） ================= */
+
+        // 11 deepGlass(12) —— WAVE
+        new ThemePreset(
+                "墨绿夜读",
+                0xff1b2620,
+                0xff24312a,
+                0xff7aa88a,
                 0x4d000000,
-                "dark",
-                ThemeShape.classic(),
-                ThemeTexture.none(),
+                "ink-green-night",
+                ThemeShape.deepGlass(12f),
+                ThemeTexture.wave(0.08f),
                 ThemeMotion.standard()),
 
-        // 5 夜读：暗色日用，大格子淡点阵，盯屏不累
+        // 12 flatGlass(10) —— TRIANGLE
         new ThemePreset(
-                "夜读",
-                0xff1b1e24,
-                0xff262a32,
-                0xff6cb6ff,
+                "墨蓝夜读",
+                0xff18222e,
+                0xff202c3a,
+                0xff6f9bc4,
                 0x4d000000,
-                "dark",
-                new ThemeShape(1.0f, 0f, false, 0f, 40f),
-                ThemeTexture.dot(0.05f),
+                "ink-blue-night",
+                ThemeShape.flatGlass(10f),
+                ThemeTexture.triangle(0.06f),
                 ThemeMotion.standard()),
 
-        // 6 暖夜：暖暗底 + 同心环，氛围感强
+        // 13 pillGlass(12) —— HEXAGON
         new ThemePreset(
-                "暖夜",
-                0xff241f1c,
-                0xff302823,
-                0xffd68755,
+                "暖棕夜读",
+                0xff241f1b,
+                0xff2e2823,
+                0xffa88a5f,
                 0x59000000,
-                "warm",
-                new ThemeShape(0.8f, 0f, false, 0f, 36f),
-                ThemeTexture.circles(0.08f),
+                "warm-brown-night",
+                ThemeShape.pillGlass(12f),
+                ThemeTexture.hexagon(0.06f),
                 ThemeMotion.standard()),
 
-        // 7 墨蓝：冷暗底 + 波纹，最柔和的流动感
+        // 14 textured(32) —— SCALE
         new ThemePreset(
-                "墨蓝",
-                0xff17202a,
-                0xff1f2b37,
-                0xff6cb6ff,
+                "乌班图紫",
+                0xff1b1d24,
+                0xff24272f,
+                0xffe95420,
                 0x59000000,
-                "ink-blue",
-                new ThemeShape(1.0f, 0f, false, 0f, 40f),
-                ThemeTexture.wave(0.10f),
+                "ubuntu-purple",
+                ThemeShape.textured(32f),
+                ThemeTexture.scale(0.06f),
                 ThemeMotion.standard()),
 
-        /* ---- 特色 · 形状演示 3 ---- */
-        // 8 漫画 / 果冻粉 / 旋涡青 / 干脆黑白，见下
-        // 8 漫画：直角 + 粗描边 + 硬投影 + 点阵纸纹，辨识度最高
+        // 15 flatTextured(36) —— STAR
         new ThemePreset(
-                "漫画",
-                0xfff2e8d0,
-                0xfffdf8ec,
-                0xffd0202a,
-                0xe6000000,
-                "light",
-                ThemeShape.manga(),
-                ThemeTexture.dot(0.10f),
-                ThemeMotion.snappy()),
+                "北欧冰蓝",
+                0xff2e3440,
+                0xff3b4252,
+                0xff88c0d0,
+                0x4d000000,
+                "nord-ice-blue",
+                ThemeShape.flatTextured(36f),
+                ThemeTexture.star(0.06f),
+                ThemeMotion.standard()),
 
-        // 9 果冻粉：胶囊 + 果冻动效，按下/回弹最明显
+        // 16 pillTextured(32) —— CROSSBRICK
         new ThemePreset(
-                "果冻粉",
-                0xfff6eff3,
-                0xfffdf6fa,
-                0xffe0608c,
-                0xe6000000,
-                "light",
-                ThemeShape.pill(),
-                ThemeTexture.none(),
-                ThemeMotion.jelly()),
+                "雨林墨绿",
+                0xff2d353b,
+                0xff3d484d,
+                0xffa7c080,
+                0x4d000000,
+                "rainforest-ink-green",
+                ThemeShape.pillTextured(32f),
+                ThemeTexture.crossbrick(0.05f),
+                ThemeMotion.standard()),
 
-        // 10 旋涡青：胶囊 + 松手转一圈
+        // 17 glassTextured(10, 20) —— STRIPE_V
         new ThemePreset(
-                "旋涡青",
-                0xffe6f6f6,
-                0xfff0faf9,
-                0xff00a89c,
-                0xeb000000,
-                "light",
-                ThemeShape.pill(),
-                ThemeTexture.none(),
-                ThemeMotion.spin()),
-
-        // 11 干脆黑白：扁平 + 无动效 + 高对比，对照组
-        new ThemePreset(
-                "干脆黑白",
-                0xfffafafa,
-                0xffffffff,
-                0xff111111,
-                0xe6000000,
-                "light",
-                ThemeShape.flat(),
-                ThemeTexture.none(),
-                ThemeMotion.snappy()),
-
-        /* ---- 特殊 · 全透明 1（追加在末尾，不动已有 index） ---- */
-        // 12 全透明：bg 全透，surface 极淡半透白；forceDark 强制浅字
-        new ThemePreset(
-                "全透明",
-                0x00000000,
-                0x14ffffff,
-                0xff5cc97a,
-                ThemePreset.SCRIM_NONE,
-                "dark",
-                ThemeShape.flat(),
-                ThemeTexture.none(),
-                ThemeMotion.standard(),
-                Boolean.TRUE),
-
-        /* ---- 特色 · Ubuntu 1（追加在末尾，不动已有 index） ---- */
-        // 13 Ubuntu：经典紫底 + 橙强调，经典主题风格
-        new ThemePreset(
-                "Ubuntu",
-                0xff300a24,
-                0xff3b0d2e,
-                0xffe95400,
+                "复古暖夜",
+                0xff282828,
+                0xff3c3836,
+                0xffd79921,
                 0x59000000,
-                "ubuntu",
-                ThemeShape.classic(),
-                ThemeTexture.none(),
+                "retro-warm-night",
+                ThemeShape.glassTextured(10f, 20f),
+                ThemeTexture.stripeV(0.05f),
                 ThemeMotion.standard()),
 
-        /* ---- 特色 · Apple 2（追加在末尾，不动已有 index） ---- */
-        // 14 苹果浅色：HIG 分组浅灰底 #F2F2F7 + 白卡面 + 系统蓝 #007AFF，squircle 大圆角
+        // 18 deepGlassTextured(14, 40) —— DIAMOND
         new ThemePreset(
-                "苹果浅色",
-                0xfff2f2f7,
-                0xffffffff,
-                0xff007aff,
-                0x14000000,
-                "apple-light",
-                new ThemeShape(1.0f, 0.5f, false, 0f, 20f),
-                ThemeTexture.none(),
+                "日晷暗夜",
+                0xff002b36,
+                0xff073642,
+                0xff268bd2,
+                0x4d000000,
+                "sundial-dark",
+                ThemeShape.deepGlassTextured(14f, 40f),
+                ThemeTexture.diamond(0.06f),
                 ThemeMotion.standard()),
 
-        // 15 苹果深色：OLED 黑底 #000000 + 抬升层 #1C1C1E + 深模态蓝 #0A84FF，克制无材质
+        // 19 softTextured(36) —— ZIGZAG
         new ThemePreset(
-                "苹果深色",
-                0xff000000,
-                0xff1c1c1e,
-                0xff0a84ff,
+                "玫瑰暗夜",
+                0xff191724,
+                0xff26233a,
+                0xffc4a7e7,
                 0x59000000,
-                "apple-dark",
-                new ThemeShape(1.0f, 0.5f, false, 0f, 20f),
-                ThemeTexture.none(),
-                ThemeMotion.standard()),
-
-        /* ---- 特色 · Windows 2（追加在末尾，不动已有 index） ---- */
-        // 16 Windows 浅色：Fluent 浅灰底 #F3F3F3 + 白卡面 + 主题蓝 #0067C0，细微圆角 + Mica 淡噪点
-        new ThemePreset(
-                "Windows 浅色",
-                0xfff3f3f3,
-                0xffffffff,
-                0xff0067c0,
-                0x14000000,
-                "windows-light",
-                new ThemeShape(1.0f, 0.5f, false, 0f, 8f),
-                ThemeTexture.noise(0.04f),
-                ThemeMotion.standard()),
-
-        // 17 Windows 深色：深灰底 #202020 + 抬升层 #2B2B2B + 亮蓝 #4CC2FF，Acrylic 感半透蒙层
-        new ThemePreset(
-                "Windows 深色",
-                0xff202020,
-                0xff2b2b2b,
-                0xff4cc2ff,
-                0x59000000,
-                "windows-dark",
-                new ThemeShape(1.0f, 0.5f, false, 0f, 8f),
-                ThemeTexture.noise(0.05f),
-                ThemeMotion.standard()),
-
-        /* ---- 特色 · Windows XP 1（追加在末尾，不动已有 index） ---- */
-        // 18 Windows XP：经典蓝天白云底 #58A4E0 + 银灰卡面 #ECE9DD + 作品蓝 #0054E3
-        new ThemePreset(
-                "Windows XP",
-                0xff58a4e0,
-                0xffece9dd,
-                0xff0054e3,
-                0x14000000,
-                "windows-xp",
-                new ThemeShape(1.0f, 0.5f, false, 0f, 6f),
-                ThemeTexture.none(),
+                "rose-pine-dark",
+                ThemeShape.softTextured(36f),
+                ThemeTexture.zigzag(0.06f),
                 ThemeMotion.standard()),
     };
 

@@ -24,10 +24,9 @@ import com.termux.app.terminal.TerminalContextMenu;
 import com.termux.app.terminal.theme.Theme;
 import com.termux.app.terminal.theme.ThemeMotion;
 import com.termux.app.terminal.theme.ThemeMotionPlayer;
-import com.termux.app.terminal.theme.ThemePreset;
 import com.termux.app.terminal.theme.ThemeStore;
-import com.termux.shared.logger.Logger;
 
+import com.termux.shared.logger.Logger;
 /**
  * 左抽屉面板（Tab 化 + 界面主题管理器 + 收藏夹 + 更多菜单）。
  *
@@ -36,6 +35,8 @@ import com.termux.shared.logger.Logger;
  *
  * <p>结构：Tab 表驱动（{@link #TABS}）+ 页面构建统一入口（{@link #renderPage}）。
  * 页面方法只负责往传入的 LinearLayout 里塞内容，不关心滚动容器与主题底色。
+ *
+ * <p>主题页已拆到 {@link DrawerThemePage}，本类只保留 Tab 框架与 UI 零件。
  */
 public final class DrawerPanel {
 
@@ -67,6 +68,7 @@ public final class DrawerPanel {
     private final LinearLayout mTabContainer;
     private final FrameLayout mContent;
     private final SnippetManager mSnippet;
+    private final DrawerThemePage mThemePage;
 
     private Theme mTheme;
     private int mColorText;
@@ -89,6 +91,7 @@ public final class DrawerPanel {
         }
 
         applyColors();
+        mThemePage = new DrawerThemePage(activity);
 
         mRoot = LayoutInflater.from(activity).inflate(R.layout.drawer_panel, null, false);
         mTabContainer = mRoot.findViewById(R.id.drawer_tab_container);
@@ -130,6 +133,7 @@ public final class DrawerPanel {
 
     public void reloadTheme() {
         applyColors();
+        mThemePage.reloadTheme();
         applyPanel();
 
         ThemeMotion motion = mTheme.motion();
@@ -328,47 +332,10 @@ public final class DrawerPanel {
         }
     }
 
-    // ==================== 页面：主题 ====================
+    // ==================== 页面：主题（委托 DrawerThemePage） ====================
 
     private void showThemePage() {
-        renderPage(page -> {
-            for (int i = 0; i < ThemePreset.count(); i++) {
-                page.addView(makeThemeOption(i, ThemePreset.get(i).name));
-            }
-        });
-    }
-
-    private View makeThemeOption(int index, String label) {
-        LinearLayout option = new LinearLayout(mActivity);
-        option.setOrientation(LinearLayout.HORIZONTAL);
-        option.setGravity(Gravity.CENTER_VERTICAL);
-        option.setPadding(dp(4), dp(10), dp(4), dp(10));
-
-        TextView tv = new TextView(mActivity);
-        tv.setText(label);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        tv.setTextColor(mColorText);
-        option.addView(tv, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-
-        View indicator = new View(mActivity);
-        int size = dp(18);
-        indicator.setLayoutParams(new LinearLayout.LayoutParams(size, size));
-        android.graphics.drawable.GradientDrawable g =
-                new android.graphics.drawable.GradientDrawable();
-        g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        g.setStroke(dp(2), mColorAccent);
-        g.setColor(ThemeStore.isSelected(mActivity, index) ? mColorAccent : 0);
-        indicator.setBackground(g);
-        option.addView(indicator);
-
-        option.setOnClickListener(v -> {
-            if (ThemeStore.isSelected(mActivity, index)) return;
-            ThemeStore.select(mActivity, index);
-            mActivity.applyThemeToUiFromDrawer();
-        });
-        ThemeMotionPlayer.attach(option, mTheme);
-        return option;
+        renderPage(mThemePage::render);
     }
 
     // ==================== 页面：收藏夹 ====================
