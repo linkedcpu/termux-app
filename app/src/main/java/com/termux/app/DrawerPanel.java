@@ -22,6 +22,7 @@ import com.termux.R;
 import com.termux.app.terminal.InterceptHorizontalScrollView;
 import com.termux.app.terminal.TerminalContextMenu;
 import com.termux.app.terminal.theme.Theme;
+import com.termux.app.terminal.theme.ThemePage;
 import com.termux.app.terminal.theme.ThemeMotion;
 import com.termux.app.terminal.theme.ThemeMotionPlayer;
 import com.termux.app.terminal.theme.ThemeStore;
@@ -68,7 +69,7 @@ public final class DrawerPanel {
     private final LinearLayout mTabContainer;
     private final FrameLayout mContent;
     private final SnippetManager mSnippet;
-    private final DrawerThemePage mThemePage;
+    private final ThemePage mThemePage;
 
     private Theme mTheme;
     private int mColorText;
@@ -91,7 +92,7 @@ public final class DrawerPanel {
         }
 
         applyColors();
-        mThemePage = new DrawerThemePage(activity);
+        mThemePage = new ThemePage(activity);
 
         mRoot = LayoutInflater.from(activity).inflate(R.layout.drawer_panel, null, false);
         mTabContainer = mRoot.findViewById(R.id.drawer_tab_container);

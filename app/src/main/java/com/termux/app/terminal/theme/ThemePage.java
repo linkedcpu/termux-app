@@ -1,4 +1,4 @@
-package com.termux.app;
+package com.termux.app.terminal.theme;
 
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -16,7 +16,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-
+import com.termux.app.TermuxActivity;
 import com.termux.app.terminal.theme.Theme;
 import com.termux.app.terminal.theme.ThemeMotion;
 import com.termux.app.terminal.theme.ThemeMotionPlayer;
@@ -32,7 +32,7 @@ import com.termux.app.terminal.theme.ThemeTexture;
  * {@link ThemeStore#selectCustom(Context, int, int, int, int)} 重建并落库；
  * 本页只负责网格 UI 与实时预览。
  */
-public final class DrawerThemePage {
+public final class ThemePage {
 
     private final TermuxActivity mActivity;
     private Theme mTheme;
@@ -61,7 +61,7 @@ public final class DrawerThemePage {
             "标准", "干脆", "果冻", "拉伸", "摇摆", "弹跳", "旋涡", "淡入"
     };
 
-    public DrawerThemePage(@NonNull TermuxActivity activity) {
+    public ThemePage(@NonNull TermuxActivity activity) {
         mActivity = activity;
         applyColors();
     }
