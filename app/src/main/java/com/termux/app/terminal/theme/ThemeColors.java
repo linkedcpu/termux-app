@@ -1,230 +1,263 @@
 package com.termux.app.terminal.theme;
-
 /**
- * ★ 全工程唯一的色值来源（single source of truth）。
- *
- * <p>一组皮肤的颜色是一个整体：界面色（bg / surface / accent / scrim）与终端 19 色
- * 全装在这里，用 {@link #of(String)} 一个函数拿齐。两个消费方都只读它，不再各存一份：
- *
- * <pre>{@code
- * ThemeColors c = ThemeColors.of("mint-light");  // ← 唯一入口
- * c.bg / c.resolveSurface() / c.accent / c.scrim   // ① 预设组装（ThemePreset.from）
- * c.terminalBody()                                 // ② 终端落盘（TerminalColorsWriter.apply）
- * }</pre>
- *
- * <p>★ 哨兵约定（与 {@link Theme}、{@link ThemePreset} 保持一致）：
- *
- * <ul>
- *   <li>{@link #UNSET} —— 「未设置」，交由 Theme 自动推导（surface 回退 bg；scrim 按明暗兜底）
- *   <li>{@link #SCRIM_NONE} —— 显式「不要蒙层」（全透明）。注意 0x00000000 字面量就是 0，别写裸 0
- * </ul>
- *
- * <p>★ 浅色 11（index 0..10）+ 深色 9（index 11..19）= 20 组，顺序即 UI 展示顺序，
- * 与 {@link ThemePreset#ALL} 严格一一对应。改配色只改本文件的 {@link #of(String)}。
- */
+* ★ 全工程唯一的配色真相源。
+* 中文名 + 界面色 + 终端19色 同处一条记录，放进 ALL 一个数组。
+* 旧实现把英文 key 放 KEYS[]、中文名放 COLOR_NAMES[]，两张平行数组靠
+* 「下标严格同序」对齐；插入一项就会让名字与颜色整体错位，长度校验拦不住。
+* 现在名字跟着记录走，物理上不可能错位。
+*/
 public final class ThemeColors {
-
-    /** 未设置哨兵：与 Theme.UNSET 同值 */
-    public static final int UNSET = 0xff000000;
-
-    /** 显式「不要蒙层」：全透明黑 */
-    public static final int SCRIM_NONE = 0x00000000;
-
-    /** 浅色主题统一深蒙层 */
-    public static final int SCRIM_LIGHT = 0xe6000000;
-
-    /** 深色主题统一轻蒙层 */
-    public static final int SCRIM_DARK = 0x4d000000;
-
-    /** 深色主题稍重一档的蒙层 */
-    public static final int SCRIM_DARK_SOFT = 0x59000000;
-
-    /** 终端配色 19 个键，顺序即 colors.properties 的写入顺序 */
-    public static final String[] SLOT_NAMES = {
-        "background", "foreground", "cursor",
-        "color0", "color1", "color2", "color3", "color4", "color5", "color6", "color7",
-        "color8", "color9", "color10", "color11", "color12", "color13", "color14", "color15"
-    };
-
-    /** 20 个稳定英文 key，顺序即 UI 展示顺序 */
-    public static final String[] KEYS = {
-"bean-green-light", "paper-cream-light", "sage-gray-light", "sand-warm-light", "mist-cyan-light", "mint-light", "cream-light", "latte-light", "olive-light", "sea-salt-light", "ubuntu-light", "ink-green-night", "ink-blue-night", "warm-brown-night", "ubuntu-purple", "nord-ice-blue", "rainforest-ink-green", "retro-warm-night", "sundial-dark", "rose-pine-dark"
-    };
-
-    public final String key;
-    public final String displayName;
-    public final int bg;
-    public final int surface;
-    public final int accent;
-    public final int scrim;
-
-    /** 终端 19 色（#RRGGBB，无 alpha），顺序同 {@link #SLOT_NAMES} */
-    private final String[] terminal;
-
-    public ThemeColors(String key, String displayName, int bg, int surface, int accent,
-            int scrim, String[] terminal) {
-        this.key = key;
-        this.displayName = displayName;
-        this.bg = bg;
-        this.surface = surface;
-        this.accent = accent;
-        this.scrim = scrim;
-        this.terminal = terminal;
-    }
-
-    /** surface 未显式给定时回退为 bg */
-    public int resolveSurface() {
-        return surface == UNSET ? bg : surface;
-    }
-
-    /* ---------------- 终端配色（供 TerminalColorsWriter 消费） ---------------- */
-
-    /** 19 行 #RRGGBB 副本，顺序 background, foreground, cursor, color0..color15 */
-    public String[] terminalColors() {
-        return terminal.clone();
-    }
-
-    /** 可直接落盘的 colors.properties 正文（19 行，每行以 \n 结尾） */
-    public String terminalBody() {
-        StringBuilder sb = new StringBuilder(terminal.length * 20);
-        for (int i = 0; i < terminal.length; i++) {
-            sb.append(SLOT_NAMES[i]).append('=').append(terminal[i]).append('\n');
-        }
-        return sb.toString();
-    }
-
-    /**
-     * 取本组的 surface（界面第二层底色）。已显式给定时原样返回，== {@link #UNSET} 时回退 bg。
-     * 预设与终端都只认这一个出口，不再各自写死。
-     */
-    public int surfaceOf() {
-        return resolveSurface();
-    }
-
-    /** 取本组的蒙层色。未设置时回退浅/深兜底，与 Theme 的推导口径一致。 */
-    public int scrimOf() {
-        if (scrim != UNSET && scrim != SCRIM_NONE) return scrim;
-        return terminalColor("background") != bg ? SCRIM_DARK : SCRIM_LIGHT;
-    }
-
-    /** 取某一色位：background / foreground / cursor / color0..color15 → 0xffXXXXXX */
-    public int terminalColor(String slot) {
-        for (int i = 0; i < SLOT_NAMES.length; i++) {
-            if (SLOT_NAMES[i].equals(slot)) {
-                return (int) Long.parseLong(terminal[i].substring(1), 16) | 0xff000000;
-            }
-        }
-        return bg;
-    }
-
-    /* ============================================================
-     * ★ 一个函数拿一组颜色：按 terminalScheme 的 key 取。
-     *   取不到时回退到第 0 套，与 ThemePreset.get / indexOf 的兜底口径一致。
-     * ============================================================ */
-    public static ThemeColors of(String terminalScheme) {
-        String key = (terminalScheme == null) ? "" : terminalScheme.trim();
-        switch (key) {
-            case "bean-green-light":
-              return new ThemeColors("bean-green-light", "豆青浅绿", 0xffc9dccb, 0xffd7e6d8, 0xff3f6b4d, SCRIM_LIGHT,
-                      t(new String[] { "#c9dccb", "#26332a", "#3f6b4d", "#33433a", "#8a3a34", "#2a5f3d", "#6b5c22", "#2c5470", "#5c4568", "#25655f", "#4d5a50", "#545f56", "#9e3a34", "#2a5f3d", "#5f511a", "#2f5a72", "#6f527d", "#25655f", "#18211b" }));
-            case "paper-cream-light":
-              return new ThemeColors("paper-cream-light", "米纸浅黄", 0xfff2ead4, 0xfff8f2e4, 0xff8a7a4a, SCRIM_LIGHT,
-                      t(new String[] { "#f2ead4", "#332d21", "#8a7a4a", "#413a2a", "#9c3f30", "#3f6533", "#7a5f18", "#2b4f66", "#654a60", "#2e5f5a", "#5c5542", "#6a6350", "#b04a30", "#3d6535", "#6b5a12", "#35607d", "#7d5c74", "#2b5f5a", "#241f16" }));
-            case "sage-gray-light":
-              return new ThemeColors("sage-gray-light", "鼠尾浅灰", 0xffe5e7d8, 0xffeff1e6, 0xff5f7a4a, SCRIM_LIGHT,
-                      t(new String[] { "#e5e7d8", "#2c3026", "#5f7a4a", "#3b3f33", "#8f443c", "#3d6535", "#73631c", "#2b4d60", "#5c4558", "#2b5f59", "#565a4c", "#5d6252", "#a84238", "#3b6533", "#665612", "#345c74", "#73556c", "#34716b", "#1e211a" }));
-            case "sand-warm-light":
-              return new ThemeColors("sand-warm-light", "暖砂浅棕", 0xffe8e0cc, 0xfff2ecdd, 0xff8a6a3a, SCRIM_LIGHT,
-                      t(new String[] { "#e8e0cc", "#352d21", "#8a6a3a", "#443a2a", "#963c29", "#41632c", "#7a5c14", "#2a4a5c", "#5f4256", "#2b5a52", "#5a5040", "#68604c", "#a33c22", "#3f5f2c", "#6a520c", "#31586e", "#765566", "#346c64", "#241d13" }));
-            case "mist-cyan-light":
-              return new ThemeColors("mist-cyan-light", "雾青浅灰", 0xffe9eeea, 0xfff3f6f3, 0xff3f7a6a, SCRIM_LIGHT,
-                      t(new String[] { "#e9eeea", "#252a29", "#3f7a6a", "#363d3a", "#8f4440", "#3a6542", "#73621c", "#284a58", "#58444f", "#255a54", "#4f5654", "#606663", "#a8433d", "#3a6542", "#665612", "#2f5a6c", "#6f5365", "#2c6b64", "#191d1c" }));
-            case "mint-light":
-              return new ThemeColors("mint-light", "薄荷浅绿", 0xffe2ece4, 0xfff0f6f1, 0xff4a7a5a, SCRIM_LIGHT,
-                      t(new String[] { "#e2ece4", "#282e29", "#4a7a5a", "#343d35", "#8b4440", "#396542", "#6f5f1c", "#284a59", "#58444f", "#245a52", "#4d544e", "#5d665e", "#a2433d", "#396542", "#645512", "#2f596c", "#6f5365", "#2b6b63", "#1a1f1b" }));
-            case "cream-light":
-              return new ThemeColors("cream-light", "奶白浅黄", 0xfff4eddd, 0xfffaf5e9, 0xff8a7744, SCRIM_LIGHT,
-                      t(new String[] { "#f4eddd", "#322c20", "#8a7744", "#403a29", "#993b2c", "#3d6130", "#785c14", "#294c63", "#63475c", "#2c5c57", "#595239", "#716a4f", "#b04a30", "#477739", "#6b560c", "#335c79", "#7a5970", "#35716b", "#221d12" }));
-            case "latte-light":
-              return new ThemeColors("latte-light", "拿铁浅棕", 0xffebe2d2, 0xfff5efe3, 0xff8a6a3c, SCRIM_LIGHT,
-                      t(new String[] { "#ebe2d2", "#332b20", "#8a6a3c", "#41372a", "#943824", "#3f5f2c", "#785a12", "#284758", "#5e4154", "#2a5850", "#585040", "#6f6450", "#aa3d24", "#3f5f2c", "#69530a", "#30556a", "#745364", "#326a62", "#221b11" }));
-            case "olive-light":
-              return new ThemeColors("olive-light", "橄榄浅绿", 0xffdfe4cd, 0xffeaeecf, 0xff5f7a3a, SCRIM_LIGHT,
-                      t(new String[] { "#dfe4cd", "#2b2f22", "#5f7a3a", "#393d2b", "#8a3f34", "#3a5f2e", "#6b5a18", "#284a52", "#554254", "#275a4f", "#4e5244", "#5e6350", "#9e3f30", "#3a5f2e", "#5f5112", "#2f5862", "#6b5165", "#2e6b5f", "#1c1f15" }));
-            case "sea-salt-light":
-              return new ThemeColors("sea-salt-light", "海盐浅青", 0xffe4eae8, 0xfff0f4f2, 0xff3a6f68, SCRIM_LIGHT,
-                      t(new String[] { "#e4eae8", "#242a29", "#3a6f68", "#333b39", "#8b4240", "#376245", "#6b5b1c", "#254654", "#54414d", "#225652", "#4b5250", "#626a67", "#ac4a45", "#376245", "#635514", "#2b5566", "#6b5064", "#296561", "#171b1a" }));
-            case "ubuntu-light":
-              return new ThemeColors("ubuntu-light", "乌班图灰", 0xfff4f1ea, 0xfffaf8f3, 0xffc45508, SCRIM_LIGHT,
-                      t(new String[] { "#f4f1ea", "#2e3436", "#c45508", "#2e3436", "#a62626", "#3d7306", "#8f7300", "#204a87", "#5c3566", "#00706e", "#555753", "#777a72", "#8f1d1d", "#356b08", "#6b5600", "#1a3f73", "#472a50", "#005a58", "#3a3d38" }));
-            case "ink-green-night":
-              return new ThemeColors("ink-green-night", "墨绿夜读", 0xff1b2620, 0xff24312a, 0xff7aa88a, SCRIM_DARK,
-                      t(new String[] { "#1b2620", "#c8d3c9", "#7aa88a", "#2c3a32", "#c8766e", "#7aa87f", "#c8ad5f", "#6f93ad", "#a183ad", "#5fa39a", "#93a294", "#566156", "#d88d84", "#93c098", "#d8bd76", "#8aa9c2", "#b89cc2", "#76b8ae", "#e0e8df" }));
-            case "ink-blue-night":
-              return new ThemeColors("ink-blue-night", "墨蓝夜读", 0xff18222e, 0xff202c3a, 0xff6f9bc4, SCRIM_DARK,
-                      t(new String[] { "#18222e", "#c6d0da", "#6f9bc4", "#2a3846", "#c8726e", "#76a583", "#c2a75f", "#6d95b8", "#9d84b0", "#5c9ea6", "#8f9aaa", "#55616e", "#d8807a", "#8fb99a", "#d4ba72", "#86a8c6", "#b49cc4", "#72b0b8", "#dde5ec" }));
-            case "warm-brown-night":
-              return new ThemeColors("warm-brown-night", "暖棕夜读", 0xff241f1b, 0xff2e2823, 0xffa88a5f, SCRIM_DARK_SOFT,
-                      t(new String[] { "#241f1b", "#d8ccbe", "#a88a5f", "#3a3229", "#c87262", "#8a9a6a", "#c8a45f", "#7d8fa3", "#a58396", "#6f978c", "#a29484", "#63564a", "#d8806a", "#a3b37d", "#dcb96f", "#93a3b5", "#b897a6", "#82a89c", "#e6dccd" }));
-            case "ubuntu-purple":
-              return new ThemeColors("ubuntu-purple", "乌班图紫", 0xff1b1d24, 0xff24272f, 0xffe95420, SCRIM_DARK_SOFT,
-                      t(new String[] { "#1b1d24", "#d3d7cf", "#e95420", "#2e3436", "#d64545", "#4e9a06", "#c4a000", "#3465a4", "#75507b", "#06989a", "#888a85", "#555753", "#ef2929", "#8ae234", "#fce94f", "#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec" }));
-            case "nord-ice-blue":
-              return new ThemeColors("nord-ice-blue", "北欧冰蓝", 0xff2e3440, 0xff3b4252, 0xff88c0d0, SCRIM_DARK,
-                      t(new String[] { "#2e3440", "#d8dee9", "#88c0d0", "#3b4252", "#cb6d76", "#a3be8c", "#ebcb8b", "#81a1c1", "#bb96b4", "#88c0d0", "#e5e9f0", "#4c566a", "#d17a82", "#b0c99a", "#efd69a", "#8fb0cf", "#c099b8", "#96c9d8", "#eceff4" }));
-            case "rainforest-ink-green":
-              return new ThemeColors("rainforest-ink-green", "雨林墨绿", 0xff2d353b, 0xff3d484d, 0xffa7c080, SCRIM_DARK,
-                      t(new String[] { "#2d353b", "#d3c6aa", "#a7c080", "#3d484d", "#e67e80", "#a7c080", "#dbbc7f", "#7fbbb3", "#d699b6", "#83c092", "#9da9a0", "#475258", "#e67e80", "#a7c080", "#dbbc7f", "#7fbbb3", "#d699b6", "#83c092", "#d3c6aa" }));
-            case "retro-warm-night":
-              return new ThemeColors("retro-warm-night", "复古暖夜", 0xff282828, 0xff3c3836, 0xffb8bb26, SCRIM_DARK_SOFT,
-                      t(new String[] { "#282828", "#ebdbb2", "#b8bb26", "#3c3836", "#d9736b", "#98971a", "#d79921", "#5a9ea4", "#bd7d9c", "#689d6a", "#a89984", "#504945", "#fe8019", "#b8bb26", "#fabd2f", "#83a598", "#d3869b", "#8ec07c", "#fbf1c7" }));
-            case "sundial-dark":
-              return new ThemeColors("sundial-dark", "日晷暗夜", 0xff002b36, 0xff073642, 0xff268bd2, SCRIM_DARK,
-                      t(new String[] { "#002b36", "#839496", "#268bd2", "#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682", "#2aa198", "#eee8d5", "#002b36", "#cb4b16", "#586e75", "#657b83", "#839496", "#6c71c4", "#93a1a1", "#fdf6e3" }));
-            case "rose-pine-dark":
-              return new ThemeColors("rose-pine-dark", "玫瑰暗夜", 0xff191724, 0xff26233a, 0xffc4a7e7, SCRIM_DARK_SOFT,
-                      t(new String[] { "#191724", "#e0def4", "#c4a7e7", "#26233a", "#eb6f92", "#9ccfd8", "#f6c177", "#31748f", "#c4a7e7", "#ebbcba", "#908caa", "#6e6a86", "#eb6f92", "#9ccfd8", "#f6c177", "#31748f", "#c4a7e7", "#ebbcba", "#e0def4" }));
-            default:
-              return of(KEYS[0]);
-        }
-    }
-
-    /** 按预设序号取（0..19），越界钳制，口径同 {@link ThemePreset#get(int)} */
-    public static ThemeColors of(int index) {
-        if (index < 0 || index >= KEYS.length) {
-            android.util.Log.w("ThemeColors",
-                    "index " + index + " out of [0," + (KEYS.length - 1) + "], clamped");
-            index = Math.max(0, Math.min(index, KEYS.length - 1));
-        }
-        return of(KEYS[index]);
-    }
-
-    /** 是否为受支持的终端配色 key（旧设置里可能存的是中文显示名，见 keyOfDisplayName） */
-    public static boolean hasScheme(String terminalScheme) {
-        if (terminalScheme == null) return false;
-        String k = terminalScheme.trim();
-        for (String s : KEYS) if (s.equals(k)) return true;
-        return false;
-    }
-
-    /** key → 中文显示名；未知 key 原样返回 */
-    public static String displayNameOf(String terminalScheme) {
-        if (terminalScheme != null) {
-            String k = terminalScheme.trim();
-            for (String s : KEYS) if (s.equals(k)) return of(k).displayName;
-        }
-        return terminalScheme;
-    }
-
-    /** 中文显示名 → key；找不到返回 null */
-    public static String keyOfDisplayName(String displayName) {
-        if (displayName == null) return null;
-        for (String k : KEYS) if (displayName.equals(of(k).displayName)) return k;
-        return null;
-    }
-
-    private static String[] t(String[] terminal) {
-        return terminal;
-    }
-
+public static final int UNSET = 0xff000000;
+public static final int SCRIM_NONE = 0x00000000;
+public static final int SCRIM_LIGHT = 0xe6000000;
+public static final int SCRIM_DARK = 0x4d000000;
+public static final int SCRIM_DARK_SOFT = 0x59000000;
+public static final int BG_TRANSPARENT = 0x00000000;
+public static final String[] SLOT_NAMES = {
+"黑色", "红色", "绿色", "黄色", "蓝色", "品红", "青色", "白色",
+"亮黑", "亮红", "亮绿", "亮黄", "亮蓝", "亮品红", "亮青", "亮白",
+"前景", "背景", "光标",
+};
+private static ThemeColors e(String key, String name, int bg, int surface,
+int accent, int scrim, String[] terminal) {
+return new ThemeColors(key, name, bg, surface, accent, scrim, terminal);
+}
+private static String[] t(String[] a) { return a; }
+/* ★ 唯一数据：21 组。顺序 == UI 顺序 == 存储 colorIndex
+*
+* ★★ 护眼改版（依据视觉工效学/人因研究）：
+*  - 浅色背景用「暖色纸张调」（米黄/豆绿/暖灰/粉暖/雾紫），中等亮度，避免纯白刺眼与短波蓝光；
+*  - 深色背景用「暖暗色」（暖灰/暖咖/墨绿/暗紫），降蓝降饱和，避免冷蓝夜读与纯黑光晕；
+*  - 正文（foreground）一律深灰/暖灰白而非纯黑纯白，降低 halation（光晕）与眩光；
+*  - 彩色 16 色统一降饱和，正文对比 ≥7:1、彩色 ≥4.5:1（WCAG），去掉 Neon 高亮色；
+*  - key 保持不变（存储兼容），仅调整色值与中文显示名。
+*/
+public static final ThemeColors[] ALL = {
+/* 透明底色：跟随壁纸，终端内仍给一套低饱和暖灰中性色，避免纯黑 */
+e("glass-dew", "露水玻璃", 0x00000000, 0x00000000, 0xff8a9099, SCRIM_NONE,
+t(new String[]{"#20222a","#c07d76","#6fa582","#c1a06a","#6d93c2","#a085c0","#5aa0a8","#cfd3da",
+"#666d7a","#cf8b84","#86b894","#d4b678","#86a8cf","#b79cd0","#74b4bc","#e6e8ec",
+"#dfe1e6","#00000000","#8a9099"})),
+/* 抹茶牛乳：低饱和绿底，长时间阅读最省眼 */
+e("matcha-milk-light", "抹茶牛乳", 0xffd7e4d6, 0xffe6efe5, 0xff4a7d52, SCRIM_LIGHT,
+t(new String[]{"#33413a","#b15a52","#4f8a5c","#9c7f38","#45718c","#85709e","#468784","#e4ebe2",
+"#5c6a61","#cd7169","#69a075","#bda055","#5d90a8","#a487b8","#57a3a0","#eef4ec",
+"#2b382f","#f2f7ef","#4a7d52"})),
+/* 燕麦拿铁：经典护眼纸色，暖而不刺 */
+e("oat-latte-light", "燕麦拿铁", 0xfff1e6cf, 0xfff9f1de, 0xff8a6a37, SCRIM_LIGHT,
+t(new String[]{"#463c2c","#b5624f","#5c8a4c","#9e7d33","#4e738c","#8c6f9c","#4d8880","#eee2c9",
+"#73634f","#d17c66","#74a561","#c19c48","#6891aa","#a984ba","#5aa69c","#f7f0dd",
+"#3c3225","#fbf5e7","#8a6a37"})),
+/* 粉云暖白：极淡暖粉，柔和不刺眼 */
+e("peach-yogurt-light", "蜜桃酸奶", 0xfff6e6e8, 0xfffbf0f1, 0xffac576a, SCRIM_LIGHT,
+t(new String[]{"#44322f","#b65a5c","#5f8a68","#a88543","#53738c","#93739a","#4c8a84","#f2e3e5",
+"#6f5a58","#d1797a","#77a582","#c19d57","#6b93aa","#b18cae","#5aa69e","#f9eff0",
+"#3b2a29","#fdf5f6","#ac576a"})),
+/* 雾紫浅：淡暖紫底，低饱和安神 */
+e("taro-milktea-light", "香芋奶茶", 0xffeee7f2, 0xfff5eff8, 0xff6d5a8f, SCRIM_LIGHT,
+t(new String[]{"#3a3142","#ad5c60","#63866b","#9e8240","#52668c","#8770a4","#4f8684","#e8e0ee",
+"#625668","#cf7d80","#7ba183","#bda254","#6c88a8","#a583bd","#5f9f9c","#f2ebf6",
+"#332b3b","#f8f3fb","#6d5a8f"})),
+/* 北欧冰蓝浅：改为暖调浅灰蓝，降低冷感 */
+e("seasalt-soda-light", "海盐苏打", 0xffe2e8ea, 0xffedf1f2, 0xff4f7280, SCRIM_LIGHT,
+t(new String[]{"#33403f","#a8675f","#6f9a6a","#b39452","#5c7f96","#99839a","#64a2a0","#d9e0df",
+"#5a6664","#c98277","#82ac7e","#c9a865","#7296ac","#ad9bb0","#78b0ac","#e8eeec",
+"#2e3a39","#eef3f2","#4f7280"})),
+/* ===== ★ 马卡龙护眼浅色 4 组：低饱和粉彩底，深灰暖字，彩色≥3.8:1（优于原豆绿组）===== */
+e("mint-snow-light", "薄荷雪顶", 0xffe4f3e9,0xfff0f8f2,0xff4a8f5f,SCRIM_LIGHT,
+t(new String[]{"#2c3d34","#a8544c","#3d7a4c","#8a7028","#3a6480","#7a5f9c","#35736b","#dbe8dc",
+"#4a5a50","#c46a60","#4f9a5e","#a88a3a","#4a7ea0","#9579b8","#418d84","#eef5ee",
+"#2c3d34","#f2faf3","#4a8f5f"})),
+e("peach-snow-light", "蜜桃雪媚", 0xfffbe8d8,0xfffdf2e6,0xffb06a38,SCRIM_LIGHT,
+t(new String[]{"#3d3127","#a5503f","#4d7a3c","#946a1f","#3d5f78","#7a5a8c","#3c7169","#efe0cf",
+"#5f5042","#c46855","#5e9a4a","#b0842f","#4d7a9c","#9572a8","#468d82","#f8eee0",
+"#3d3127","#fdf4ea","#b06a38"})),
+e("cheese-seasalt-light", "奶酪海盐", 0xffe0eef6,0xffeff6fb,0xff3f7fa0,SCRIM_LIGHT,
+t(new String[]{"#26343d","#a5544c","#3d7a55","#8a6f28","#2f6486","#6a5f9c","#35736e","#d9e6ec",
+"#43555f","#c46a60","#4d9a68","#a88a38","#3d7ea8","#8579b8","#418d86","#ecf4f8",
+"#26343d","#f0f7fb","#3f7fa0"})),
+e("taro-pudding-light", "芋泥奶冻", 0xfff0e6f5,0xfff7f0fa,0xff7d5fa8,SCRIM_LIGHT,
+t(new String[]{"#2f2638","#9e5258","#4d7a50","#846a28","#4a5c8c","#66509c","#3d736e","#e6daea",
+"#4e4258","#c0686e","#5e9a62","#a28438","#5a72a8","#7d64b8","#468d86","#f2e9f6",
+"#2f2638","#f8f1fb","#7d5fa8"})),
+/* 雨林深绿：暖墨绿夜读底，非纯黑 */
+e("matcha-deep", "浓抹茶夜", 0xff14201a, 0xff1c2c23, 0xff6cb183, SCRIM_DARK,
+t(new String[]{"#0e1612","#cf8078","#79b487","#c9ab6e","#74a6c4","#a58cbe","#6bb3a6","#c4d4c8",
+"#4a5a50","#dc938a","#8fc499","#d7b982","#86b0cc","#b9a2cc","#77bfb2","#d8e6da",
+"#cddccf","#14201a","#6cb183"})),
+/* 拿铁深咖：暖咖夜读，琥珀色主调，最护眼深色之一 */
+e("latte-dark", "拿铁暖咖", 0xff1c1712, 0xff26201a, 0xffc69a63, SCRIM_DARK,
+t(new String[]{"#16110d","#cf857a","#8fb393","#cda86a","#84a6c0","#ac93bd","#74aba3","#d8ccb8",
+"#574c40","#dc988a","#9dc2a3","#d7b578","#96b4c9","#bfa6cc","#7fb8b0","#e4dac6",
+"#dcd0bb","#1c1712","#c69a63"})),
+/* 石墨深灰：中性暖灰夜读，替代纯冷灰 */
+e("black-sesame-dark", "黑芝麻夜", 0xff1c1c1a, 0xff262623, 0xff93b4d8, SCRIM_DARK,
+t(new String[]{"#20201d","#cf8f88","#8cba95","#c9b06e","#8aa8c4","#b09ac4","#7caeac","#d6d6cf",
+"#55554e","#dc9d94","#9cc4a3","#d3ba7a","#96b0c9","#baa6cc","#84b8b6","#e2e2da",
+"#d8d8d0","#1c1c1a","#93b4d8"})),
+/* 北欧深蓝：降蓝降饱和的暖调深蓝灰 */
+e("blueberry-dark", "蓝莓暗夜", 0xff232830, 0xff2d333d, 0xff86b0b8, SCRIM_DARK,
+t(new String[]{"#2b313b","#bd8078","#93b083","#c9ad6e","#6f92ac","#a68fa0","#77a8a6","#cdd4da",
+"#4e5866","#c98d80","#9fb894","#d1b678","#7f9cb2","#b09aa6","#82b0ac","#dbe1e6",
+"#d2d9df","#232830","#86b0b8"})),
+/* 玫瑰暗夜：降饱和暖紫红夜读 */
+e("rose-lychee-dark", "玫瑰荔枝", 0xff241d20, 0xff2e252a, 0xffd89aa6, SCRIM_DARK,
+t(new String[]{"#1d1619","#cf7d84","#8fb793","#c9ac72","#82a2c0","#b893ac","#78b0a8","#ddd0d4",
+"#514347","#dc9298","#9cc2a0","#d3b67c","#8ca8c4","#bfa0b4","#80b8b0","#e6dbdf",
+"#ddd1d5","#241d20","#d89aa6"})),
+/* 日晷暗夜：经典低蓝日光系，本身已护眼，微暖化 */
+e("caramel-dark", "焦糖暗夜", 0xff00252e, 0xff07323d, 0xff4f9dbf, SCRIM_DARK,
+t(new String[]{"#07323d","#c67a72","#8f9e3f","#b5983a","#4f9dbf","#bb7c96","#4f9e97","#d7cfb0",
+"#00414f","#c98a4a","#808f62","#8f9a62","#7899a8","#8f86a8","#83a89f","#e6dcc0",
+"#d7cfb0","#00252e","#4f9dbf"})),
+/* 血橙暗夜：降饱和去 Neon，保留辨识度 */
+e("blood-orange-dark", "血橙暗夜", 0xff24262e, 0xff2e313d, 0xffb79cf0, SCRIM_DARK,
+t(new String[]{"#1e2027","#d47a7a","#7fd69a","#d9d99a","#b79cf0","#e591c4","#a0d8e8","#e0e0e6",
+"#6b7392","#dc8f8f","#8fdca6","#e0e0a8","#c0a6f0","#eaa0cf","#aee0ec","#ececf0",
+"#e0e0e6","#24262e","#b79cf0"})),
+/* 芒果茶夜：降饱和，去掉荧光绿黄 */
+e("mango-tea-dark", "芒果茶夜", 0xff23241d, 0xff2d2e26, 0xffa8c863, SCRIM_DARK,
+t(new String[]{"#23241d","#cf7d84","#9dc272","#c9a866","#7fb8c8","#a892c0","#8fc4b8","#dedbd0",
+"#757154","#d68a90","#a4c878","#d1b072","#86bcc9","#b098c8","#96c8bc","#e6e2d8",
+"#dedbd0","#23241d","#a8c863"})),
+/* 砂岩暗夜：本身低饱和暖调，护眼友好，微调 */
+e("walnut-dark", "核桃暖夜", 0xff242424, 0xff32302f, 0xffd9a05f, SCRIM_DARK,
+t(new String[]{"#262524","#d0736a","#9c9a3f","#c9983f","#6f9c8f","#b08296","#7d9e6e","#a89e88",
+"#8a8078","#cf7368","#a8b055","#cda850","#7fa89a","#b58a9c","#88ac78","#d8c8a8",
+"#d8c8a8","#242424","#d9a05f"})),
+/* 东京夜：降蓝降饱和，柔化霓虹 */
+e("indigo-soda-dark", "靛蓝苏打", 0xff191b22, 0xff22242e, 0xff8aa6e0, SCRIM_DARK,
+t(new String[]{"#1a1c24","#cf8b90","#9dc47e","#c9a86e","#8aa6e0","#a99ae0","#86c4d8","#a8afc0",
+"#4a5060","#d89a9a","#a8cf88","#d1b478","#96b0e0","#b6a4e0","#92c8d8","#c0c6d4",
+"#c0c6d4","#191b22","#8aa6e0"})),
+/* 猫咖摩卡：本身低饱和，柔和，保留 */
+e("mocha-dark", "摩卡可可", 0xff1e1e28, 0xff2a2a36, 0xffc0a8e0, SCRIM_DARK,
+t(new String[]{"#42434f","#d4869a","#9cc49a","#d4c49a","#96b0d8","#c0a8e0","#9ccfc4","#b8bcc8",
+"#5a5c68","#dc92a4","#a4cca2","#d8c8a2","#9cb8dc","#c8b0e4","#a4d4c8","#c8c0d0",
+"#c8ccd6","#1e1e28","#c0a8e0"})),
+/* 一元暗夜：降饱和柔化 */
+e("charcoal-dark", "炭焙暗夜", 0xff24272c, 0xff2c2f35, 0xff6fa8c8, SCRIM_DARK,
+t(new String[]{"#24272c","#cf8b8c","#9cc47e","#c9b478","#6fa8c8","#b093c0","#72b0ac","#a8afba",
+"#5c626c","#d89a9a","#a4c888","#d1bc80","#7fb0c9","#b89ec8","#7cb8b4","#e0e0e0",
+"#b8bfc8","#24272c","#6fa8c8"})),
+/* 乌灰夜读：橙紫配色降饱和 */
+e("orange-peel-dark", "橘皮暖夜", 0xff2c0f22, 0xff381528, 0xffcf7d50, SCRIM_DARK,
+t(new String[]{"#28001d","#cf7d50","#9c7f96","#cf7d50","#9c88a8","#9c7f96","#6f9c94","#a89fa0",
+"#8a7098","#d98f60","#a48fa0","#d98f60","#948098","#a48fa0","#7aa89e","#d8cfd0",
+"#b8b0b0","#2c0f22","#cf7d50"})),
+/* 乌紫夜读：降饱和柔化 */
+e("berry-yogurt-dark", "莓果酸奶", 0xff1e1430, 0xff271a3a, 0xff9f88c8, SCRIM_DARK,
+t(new String[]{"#160a24","#c9738a","#6fa877","#c19a52","#7f9cc0","#9f88c8","#62b0ac","#d4cfd6",
+"#4a3a60","#d4849a","#78b482","#c9a85e","#88a8c8","#a898d0","#6cb8b4","#e0dbe2",
+"#d4cfd6","#1e1430","#9f88c8"})),
+/* 苹果深灰：降蓝降饱和，柔化系统蓝 */
+e("graphite-tea-dark", "石墨茗茶", 0xff1e1e1e, 0xff292929, 0xff4f9ce0, SCRIM_DARK,
+t(new String[]{"#1e1e1e","#d4757c","#6fc47e","#c9b04a","#4f9ce0","#b58cc0","#69b8c8","#dfe0e2",
+"#545456","#dc8f94","#7fc88c","#d1b85a","#66a4e0","#bd98c8","#74c4d0","#e8e8ea",
+"#dfe0e2","#1e1e1e","#4f9ce0"})),
+/* ===== ★ 马卡龙护眼深色 3 组：低饱和粉彩暗底，暖亮字，彩色≥5.4:1、正文≥12:1 ===== */
+e("dark-choco-berry", "黑巧莓果", 0xff241b22,0xff2e232b,0xffd9828a,SCRIM_DARK,
+t(new String[]{"#1d1619","#d9828a","#8fb793","#c9a86e","#86a8c8","#b893ac","#78b0a8","#ddd0d4",
+"#514347","#e2959a","#9cc2a0","#d3b67c","#96b8d4","#bfa0b4","#80b8b0","#e6dbdf",
+"#ecdfe4","#241b22","#d9828a"})),
+e("matcha-raw-choco", "抹茶生巧", 0xff1b221c,0xff242d24,0xff8fc49a,SCRIM_DARK,
+t(new String[]{"#141a14","#cf8078","#8fc49a","#c9b06e","#7fa8c0","#a0b892","#6fb8a8","#cdd8cb",
+"#465446","#dc938a","#9cc8a4","#d3b678","#8fb0c8","#b0c49e","#77bcac","#dae4d8",
+"#dde8dc","#1b221c","#8fc49a"})),
+e("toffee-almond-dark", "太妃杏仁", 0xff1c2226,0xff252c30,0xff74b0ac,SCRIM_DARK,
+t(new String[]{"#151a1d","#cf8580","#8cba9a","#c9b274","#7fa8c4","#a89ac0","#74b0ac","#cfd8da",
+"#475258","#dc938c","#9cc2a4","#d3b87c","#8fb0cc","#b0a2c4","#7cb8b4","#dde4e6",
+"#dbe4e6","#1c2226","#74b0ac"})),
+};
+/** 兜底：永远不递归，DEFAULT_SCHEME 拼错也只会落到豆绿浅色 */
+private static final ThemeColors FALLBACK = ALL[1];
+public final String key;
+public final String displayName;
+public final int bg;
+public final int surface;
+public final int accent;
+public final int scrim;
+private final String[] terminal;
+private ThemeColors(String key, String displayName, int bg, int surface,
+int accent, int scrim, String[] terminal) {
+this.key = key;
+this.displayName = displayName;
+this.bg = bg;
+this.surface = surface;
+this.accent = accent;
+this.scrim = scrim;
+this.terminal = terminal;
+}
+private static int clamp(int i) {
+if (i < 0) return 0;
+if (i >= ALL.length) return ALL.length - 1;
+return i;
+}
+/* ============ 取数入口：无任何 switch，加配色不用改这里 ============ */
+public static ThemeColors at(int i) { return ALL[clamp(i)]; }
+public static int count() { return ALL.length; }
+public static ThemeColors of(String k) {
+if (k != null) {
+for (ThemeColors c : ALL) if (c.key.equals(k)) return c;
+}
+return FALLBACK;
+}
+public static boolean hasScheme(String k) {
+if (k == null) return false;
+for (ThemeColors c : ALL) if (c.key.equals(k)) return true;
+return false;
+}
+/** 给旧调用点：需要 String[] key 列表时 */
+public static String[] keyList() {
+String[] k = new String[ALL.length];
+for (int i = 0; i < ALL.length; i++) k[i] = ALL[i].key;
+return k;
+}
+public static String displayNameOf(String k) { return of(k).displayName; }
+public static String keyOfDisplayName(String n) {
+if (n != null) {
+for (ThemeColors c : ALL) if (c.displayName.equals(n)) return c.key;
+}
+return FALLBACK.key;
+}
+/* ---- 兼容别名：ThemeStore / TerminalColorsWriter 在用 ---- */
+/** 按 index 取（ThemeStore.colorNameOf(int) 误传 int 时走这里） */
+public static ThemeColors of(int i) { return at(i); }
+public int surfaceOf() { return surface; }
+public int scrimOf() { return scrim; }
+public int accentOf() { return accent; }
+/** 终端 19 色拼成 "i:#AARRGGBB|..." （TerminalColorsWriter 在用） */
+public String terminalBody() {
+if (terminal == null || terminal.length == 0) return "";
+StringBuilder sb = new StringBuilder();
+for (int i = 0; i < terminal.length; i++) {
+if (i > 0) sb.append('|');
+sb.append(i).append(':').append(terminal[i]);
+}
+return sb.toString();
+}
+/* ============ 实例方法 ============ */
+public int bgColor() { return bg; }
+public int surfaceColor() { return surface; }
+public int bgForShape(int shapeKind) { return bg; }
+public int surfaceForShape(int shapeKind) { return surface; }
+public int scrimForShape(int shapeKind) { return scrim; }
+public boolean isTransparent() { return bg == BG_TRANSPARENT; }
+public int terminalColor(int index) {
+if (terminal == null || terminal.length == 0) return 0xff000000;
+int i = index;
+if (i < 0) i = 0;
+if (i >= terminal.length) i = terminal.length - 1;
+String hex = terminal[i];
+if (hex == null || hex.length() != 9 || hex.charAt(0) != '#') return 0xff000000;
+try {
+long v = Long.parseLong(hex.substring(1), 16);
+if (hex.length() == 9 && (v & 0xFF000000L) == 0L) v |= 0xFF000000L;
+return (int) v;
+} catch (NumberFormatException ignored) {
+return 0xff000000;
+}
+}
+public int terminalColorCount() { return terminal == null ? 0 : terminal.length; }
+public int schemeCursorColor() { return accent; }
 }

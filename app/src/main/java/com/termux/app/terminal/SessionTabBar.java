@@ -22,7 +22,6 @@ import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.terminal.theme.Theme;
 import com.termux.app.terminal.theme.ThemeMotion;
-import com.termux.app.terminal.theme.ThemeMotionPlayer;
 import com.termux.app.terminal.theme.ThemeStore;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
@@ -260,13 +259,13 @@ public final class SessionTabBar {
             applyDrawerTextColors(mPopup.getContentView());
         }
         syncHighlights();
-        ThemeMotionPlayer.attach(mBtnAdd, t);
-        ThemeMotionPlayer.attach(mBtnSnippet, t);
-        ThemeMotionPlayer.attach(mBtnMenu, t);
+        ThemeMotion.attach(mBtnAdd, t);
+        ThemeMotion.attach(mBtnSnippet, t);
+        ThemeMotion.attach(mBtnMenu, t);
         for (int i = 0; i < mContainer.getChildCount(); i++) {
             View tab = mContainer.getChildAt(i);
             View itemRoot = tab.findViewById(R.id.tab_item_root);
-            if (itemRoot != null) ThemeMotionPlayer.attach(itemRoot, t);
+            if (itemRoot != null) ThemeMotion.attach(itemRoot, t);
         }
         mRoot.invalidate();
     }
@@ -274,18 +273,18 @@ public final class SessionTabBar {
     /**
      * ★ 重建/换肤前把三个动作按钮的动效归位。
      * 裸 animate().cancel() 只中断播放不回滚属性，SPIN 转到一半被掐断会让按钮永久歪着。
-     * 统一走 ThemeMotionPlayer.reset()，cancel + 属性归位一次做完。
+     * 统一走 ThemeMotion.reset()，cancel + 属性归位一次做完。
      * 按钮可能为 null（init 之前的早期 render），reset 内部已判空。
      */
     private void cancelButtonAnim() {
-        ThemeMotionPlayer.reset(mBtnAdd);
-        ThemeMotionPlayer.reset(mBtnSnippet);
-        ThemeMotionPlayer.reset(mBtnMenu);
+        ThemeMotion.reset(mBtnAdd);
+        ThemeMotion.reset(mBtnSnippet);
+        ThemeMotion.reset(mBtnMenu);
     }
 
     /**
      * ★ 延迟归位：让 click 触发的转圈动画先完整播完，再清理属性残留。
-     * 时长取 pressDurationMs + 380（SPIN 下限），与 ThemeMotionPlayer.release() 保持一致。
+     * 时长取 pressDurationMs + 380（SPIN 下限），与 ThemeMotion.release() 保持一致。
      * 用于 render() 这类「动画之后必然发生」的重排场景，避免立即 reset 把动效掐没。
      */
     private void scheduleButtonAnimReset() {
@@ -390,9 +389,9 @@ public final class SessionTabBar {
         mBtnMenu.setOnLongClickListener(v -> { showShortcutPicker(v, mMenuShortcut, "≡"); return true; });
 
         Theme t = theme();
-        ThemeMotionPlayer.attach(mBtnAdd, t);
-        ThemeMotionPlayer.attach(mBtnSnippet, t);
-        ThemeMotionPlayer.attach(mBtnMenu, t);
+        ThemeMotion.attach(mBtnAdd, t);
+        ThemeMotion.attach(mBtnSnippet, t);
+        ThemeMotion.attach(mBtnMenu, t);
 
         applyShortcutIcon();
     }
@@ -746,7 +745,7 @@ public final class SessionTabBar {
             render();
             ensureVisible();
         });
-        ThemeMotionPlayer.attach(itemRoot, theme());
+        ThemeMotion.attach(itemRoot, theme());
 
         // ★ 长按标签 = 新建会话
         itemRoot.setLongClickable(true);
