@@ -1,5 +1,9 @@
 package com.termux.app.terminal.theme;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.AnimatorSet;
+import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.graphics.Bitmap;
 import android.graphics.Shader;
@@ -35,6 +39,7 @@ import java.util.Random;
  *
  * <p>★★★ 美化 Tab 版（在 Tab 版基础上做视觉升级）：
  * <ul>
+ *   <li>页眉（灯点 + termux 标题 + 点按应用胶囊 + 分隔线）已移除，顶部渐变条直接贴顶并做顶部圆角裁切</li>
  *   <li>① Tab 胶囊轨道 + 滑动高亮块：选中态是一个跟随点击平滑位移的亮色胶囊，不再硬跳</li>
  *   <li>③ Tab 切换淡入位移动画：切出淡出上移、切入淡入归位（View.animate，无第三方库）</li>
  *   <li>⑥ Tab 摘要角标：每个 Tab 文字下方一行 9sp 极淡摘要（石墨·85% / 圆角50% …）</li>
@@ -86,8 +91,6 @@ public final class ThemePage {
     private final int[] mTabTextW = new int[4];               // 每个 Tab 文字测量宽（thumb 定位用）
     private static final String[] TAB_NAMES = { "配色", "形状", "材质", "动效" };
     /* ===== 继续美化：跟手按压 / 网格呼吸 / 形状预览条 / 顶部渐变条 ===== */
-    private float mTabPressX = -1f;                                          // 按下横向位置（跟手高亮）
-    private ValueAnimator mThumbSpring;                                      // 高亮块弹性动画
     private final TextView[] mTabMainViews = new TextView[4];                // 主文字（缩放呼吸用）
     private View mShapeBar;          // ⑤ 形状预览条外层（渐变描边用，复用 syncShapePreviewBar）
     private View mTopAccentBar;                                              // ② 预览卡顶部渐变条
@@ -184,56 +187,11 @@ public final class ThemePage {
                     ThemeStore.motionAt(mPickMotion, mStrength[DIM_MOTION]),
                     mStrength[DIM_MOTION]);
         });
+        // 页眉移除后：卡片裁剪子视图，保证顶部渐变条两端贴合 14dp 圆角，不溢出毛刺
+        card.setClipToOutline(true);
         mPreviewBox = card;
 
-        LinearLayout titleBar = new LinearLayout(mActivity);
-        titleBar.setOrientation(LinearLayout.HORIZONTAL);
-        titleBar.setGravity(Gravity.CENTER_VERTICAL);
-        titleBar.setPadding(dp(12), dp(9), dp(12), dp(5));
-        int[] dots = {0xFFFF6058, 0xFFFFBE4B, 0xFF2DD43E};
-        for (int c : dots) {
-            TextView dot = new TextView(mActivity);
-            dot.setText("●");
-            dot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 7);
-            dot.setTextColor(c);
-            dot.setIncludeFontPadding(false);
-            dot.setPadding(0, 0, dp(4), 0);
-            titleBar.addView(dot);
-        }
-        TextView termTitle = new TextView(mActivity);
-        termTitle.setText("termux — 预览");
-        termTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
-        termTitle.setTextColor(mColorText);
-        termTitle.setAlpha(0.45f);
-        termTitle.setIncludeFontPadding(false);
-        termTitle.setPadding(dp(6), 0, 0, 0);
-        titleBar.addView(termTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        // ② “点按应用”改成右侧小胶囊按钮
-        TextView applyHint = new TextView(mActivity);
-        applyHint.setText("点按应用");
-        applyHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8);
-        applyHint.setTextColor(mColorAccent);
-        applyHint.setIncludeFontPadding(false);
-        applyHint.setPadding(dp(8), dp(2), dp(8), dp(2));
-        GradientDrawable applyCap = new GradientDrawable();
-        applyCap.setCornerRadius(dp(8));
-        applyCap.setColor(alphaColor(mColorAccent, 0x14));
-        applyCap.setStroke(dp(1), alphaColor(mColorAccent, 0x40));
-        applyHint.setBackground(applyCap);
-        titleBar.addView(applyHint);
-        card.addView(titleBar);
-
-        // ② 预览卡顶部渐变强调条（accent → 透明，随主题色）
-        mTopAccentBar = new View(mActivity);
-        android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{ alphaColor(mColorAccent, 0x99), alphaColor(mColorAccent, 0x00) });
-        mTopAccentBar.setBackground(gd);
-        card.addView(mTopAccentBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
-
-        View div = new View(mActivity);
-        div.setBackgroundColor(alphaColor(mColorAccent, 0x26));
-        card.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        // 顶部渐变彩条已移除（页眉 + 彩条均去掉，卡片内容区直接从顶部开始）
 
         LinearLayout preview = new LinearLayout(mActivity);
         preview.setOrientation(LinearLayout.HORIZONTAL);
@@ -244,11 +202,18 @@ public final class ThemePage {
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setGravity(Gravity.START | Gravity.TOP);
 
+        // 标题行：名称 + 「点按应用」提示文字（纯提示，不占点击）
+        LinearLayout labelRow = new LinearLayout(mActivity);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+
         mPreviewLabel = new TextView(mActivity);
         mPreviewLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         mPreviewLabel.setTypeface(Typeface.DEFAULT_BOLD);
         mPreviewLabel.setTextColor(mColorText);
         mPreviewLabel.setIncludeFontPadding(false);
+        labelRow.addView(mPreviewLabel,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         mPreviewInfo = new TextView(mActivity);
         mPreviewInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
@@ -259,9 +224,25 @@ public final class ThemePage {
         mPreviewInfo.setSingleLine(false);
         mPreviewInfo.setMaxLines(6);
 
-        texts.addView(mPreviewLabel);
+        texts.addView(labelRow,
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         texts.addView(mPreviewInfo);
         preview.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        // 右侧列：提示文字在上，色块在下
+        LinearLayout swatchCol = new LinearLayout(mActivity);
+        swatchCol.setOrientation(LinearLayout.VERTICAL);
+        swatchCol.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+
+        TextView applyHint = new TextView(mActivity);
+        applyHint.setText("点按应用");
+        applyHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 7.5f);
+        applyHint.setTextColor(mColorAccent);
+        applyHint.setAlpha(0.5f);
+        applyHint.setIncludeFontPadding(false);
+        applyHint.setPadding(0, 0, 0, dp(3));
+        swatchCol.addView(applyHint,
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout swatch = new LinearLayout(mActivity);
         swatch.setOrientation(LinearLayout.VERTICAL);
@@ -281,22 +262,21 @@ public final class ThemePage {
         mPreviewGlyph.setGravity(Gravity.CENTER);
         swatch.addView(mPreviewGlyph,
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        preview.addView(swatch);
+        swatchCol.addView(swatch,
+                new LinearLayout.LayoutParams(dp(46), dp(46)));
+        preview.addView(swatchCol);
         mPreviewSwatch = swatch;
-        swatch.setClickable(false);
-        swatch.setFocusable(false);
-        swatch.setLongClickable(false);
-        swatch.setOnClickListener(null);
-        swatch.setOnLongClickListener(null);
-        swatch.setOnTouchListener(null);
-        swatch.setForeground(null);
+        // 色块不拦截触摸：不设任何 listener、不改 clickable，
+        // 事件自然冒泡到父级 card 的 OnClickListener（点色块=点卡片）。
+        // 注意：切勿再调用 swatch.setOnTouchListener(null)，
+        // 那会把 mOnTouchListener 标记置为“已启用”，反而吞掉事件导致卡片点不动。
         card.addView(preview);
 
         box.addView(card);
 
         /* ===== ★Tab 栏 + 内容区 ===== */
         box.addView(makeTabBar());
-        mTabContent = new FrameLayout(mActivity);
+        mTabContent = new ShrinkFrame(mActivity);
         box.addView(mTabContent,
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -395,9 +375,8 @@ public final class ThemePage {
             cell.setPadding(0, dp(6), 0, dp(5));
             cell.setClickable(true);
             cell.setFocusable(true);
-            cell.setOnClickListener(v -> switchTab(idx));
+            cell.setOnClickListener(v -> switchTab(idx, true));
             ThemeMotion.attach(cell, mTheme);
-            attachTabPress(cell, idx);
 
             TextView main = new TextView(mActivity);
             main.setText(TAB_NAMES[i]);
@@ -477,7 +456,6 @@ public final class ThemePage {
         return cell != null ? cell.getTop() : 0;
     }
 
-    private int mThumbCurL, mThumbCurT, mThumbCurW, mThumbCurH;
     private void animateThumbBounds(int toL, int toT, int toW, int toH) {
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mTabThumb.getLayoutParams();
         final int fromL = lp.leftMargin, fromT = lp.topMargin, fromW = lp.width, fromH = lp.height;
@@ -556,15 +534,23 @@ public final class ThemePage {
 
     private void switchTab(int idx) { switchTab(idx, true); }
 
+    /** 最近一次成功切换的时刻，用于防抖（毫秒） */
+    private long mLastSwitchAt = 0;
+
     private void switchTab(int idx, boolean animate) {
         int safe = Math.max(0, Math.min(3, idx));
         boolean changed = (safe != mTabIndex);
+        // 防抖：120ms 内的重复触发直接吞掉，避免双触发把动画打断成“看起来没切”
+        long now = android.os.SystemClock.uptimeMillis();
+        if (changed && now - mLastSwitchAt < 120) return;
+        if (changed) mLastSwitchAt = now;
         mTabIndex = safe;
         moveThumbTo(safe, animate && changed);
         for (int i = 0; i < 4; i++) {
             if (mTabPages[i] == null) continue;
             boolean on = (i == mTabIndex);
             if (on) {
+                mTabPages[i].animate().cancel();
                 mTabPages[i].setVisibility(View.VISIBLE);
                 if (animate && changed) {
                     mTabPages[i].setAlpha(0f);
@@ -580,8 +566,15 @@ public final class ThemePage {
                 if (animate && changed && mTabPages[i].getVisibility() == View.VISIBLE) {
                     final View out = mTabPages[i];
                     out.animate().cancel();
+                    out.setTag(null);
+                    out.setTag("leaving");
                     out.animate().alpha(0f).translationY(dp(-6)).setDuration(90)
-                            .withEndAction(() -> out.setVisibility(View.GONE)).start();
+                            .withEndAction(() -> {
+                                // 只有仍在离场状态才真正 GONE，防止被后续切入覆盖
+                                if (out.getTag() == null || !"leaving".equals(out.getTag())) return;
+                                out.setVisibility(View.GONE);
+                                out.setTag(null);
+                            }).start();
                 } else {
                     mTabPages[i].setVisibility(View.GONE);
                 }
@@ -589,6 +582,15 @@ public final class ThemePage {
         }
         updateTabStyle();
         syncGridTitles();
+        // ★ 动效页(cell 自动试播)离场即停并归位，回场重播选中项，避免后台空转/残留歪斜
+        if (changed) {
+            if (safe != 3) {
+                stopGridDemos(3);
+            } else {
+                GridLayout mg = mGrids[3];
+                if (mg != null) refreshGridSelection(3, mg, readPick(3));
+            }
+        }
     }
 
     private void updateTabStyle() {
@@ -607,71 +609,11 @@ public final class ThemePage {
         }
     }
 
-    /* ===== ① 跟手按压：手指在 Tab 栏横向拖动，高亮块跟着手指偏移 ===== */
-    private void attachTabPress(View cell, int idx) {
-        cell.setOnTouchListener(new View.OnTouchListener() {
-            float downX, downY;
-            boolean tracking;
-            @Override
-            public boolean onTouch(View v, android.view.MotionEvent e) {
-                switch (e.getActionMasked()) {
-                    case android.view.MotionEvent.ACTION_DOWN:
-                        downX = e.getX(); downY = e.getY(); tracking = false;
-                        // 记下按下点在 Tab 栏里的横向坐标，供高亮块“跟手”偏移
-                        int[] loc = new int[2]; v.getLocationInWindow(loc);
-                        mTabPressX = loc[0] + e.getX();
-                        v.setPressed(true);
-                        break;
-                    case android.view.MotionEvent.ACTION_MOVE:
-                        if (!tracking && Math.abs(e.getX() - downX) > dp(3) || Math.abs(e.getY() - downY) > dp(3))
-                            tracking = true;
-                        int[] l2 = new int[2]; v.getLocationInWindow(l2);
-                        mTabPressX = l2[0] + e.getX();
-                        followThumbTo(v);
-                        break;
-                    case android.view.MotionEvent.ACTION_UP:
-                    case android.view.MotionEvent.ACTION_CANCEL:
-                        v.setPressed(false);
-                        mTabPressX = -1f;
-                        springThumbBack(idx);
-                        if (tracking) { v.performClick(); }
-                        tracking = false;
-                        break;
-                }
-                return false;   // 不拦截，OnClickListener 仍生效
-            }
-        });
-    }
-
-    /** 高亮块朝手指方向做有限位移（±6dp 阻尼），营造“被拖动”的软反馈 */
-    private void followThumbTo(View cell) {
-        if (mTabThumb == null || mTabPressX < 0) return;
-        View parent = cell instanceof ViewGroup ? (View) cell.getParent() : null;
-        if (parent == null) return;
-        int[] pl = new int[2]; parent.getLocationInWindow(pl);
-        float center = pl[0] + cell.getLeft() + cell.getWidth() / 2f;
-        float dx = mTabPressX - center;
-        float max = dp(6);
-        float off = Math.max(-max, Math.min(max, dx * 0.12f));
-        mTabThumb.setTranslationX(off);
-    }
-
-    /** 松手后高亮块弹性归位，并轻微过冲一下（弹簧感） */
-    private void springThumbBack(int idx) {
-        if (mTabThumb == null) return;
-        float from = mTabThumb.getTranslationX();
-        if (mThumbSpring != null) mThumbSpring.cancel();
-        mThumbSpring = ValueAnimator.ofFloat(from, 0f);
-        mThumbSpring.setDuration(260);
-        mThumbSpring.setInterpolator(t -> {                 // 轻微过冲的弹簧曲线
-            float x = t < 0 ? 0 : (t > 1 ? 1 : t);
-            float c = 1.70158f * 1.2f;
-            return 1f + (c + 1f) * (float) Math.pow(x - 1, 3) + c * (float) Math.pow(x - 1, 2);
-        });
-        mThumbSpring.addUpdateListener(a -> mTabThumb.setTranslationX((Float) a.getAnimatedValue()));
-        mThumbSpring.start();
-        bumpTabText(idx);
-    }
+    /* ===== ① 跟手按压：已移除 =====
+     * 原实现给每个 Tab cell 挂了 OnTouchListener 做「高亮块跟手偏移 + UP 时 performClick」，
+     * 会与 cell 自身的 OnClickListener 形成双触发，且滑动出边界后拿不到 UP/CANCEL，
+     * 导致 tracking 状态残留、后续点击被误判为拖动。现改为只保留 OnClickListener，
+     * 按压反馈交给 cell 的 pressed state 与高亮块滑动动画，切换稳定优先。 */
 
     /** ③ 切到的 Tab 主文字做一次轻微缩放呼吸 */
     private void bumpTabText(int idx) {
@@ -688,6 +630,7 @@ public final class ThemePage {
         if (cell == null) return;
         cell.animate().cancel();
         cell.setScaleX(1f); cell.setScaleY(1f);
+        cell.clearAnimation();
         cell.animate().scaleX(1.05f).scaleY(1.05f).setDuration(110)
                 .withEndAction(() -> cell.animate().scaleX(1f).scaleY(1f)
                         .setDuration(120).setInterpolator(new AccelerateDecelerateInterpolator()).start()).start();
@@ -751,6 +694,11 @@ public final class ThemePage {
     private final TextView[] mValues = new TextView[5];
     private static final int CORNER_PILL = 100;
     private LinearLayout mCornerRow, mStrokeRow;
+    /** 形状页：圆角/描边滑块容器（可折叠，默认收起） */
+    private LinearLayout mShapeSliders;
+    /** 形状页滑块区是否展开（收起时只留标题 + 预览条） */
+    private boolean mShapeSlidersExpanded = true;
+    private TextView mShapeShapeToggle;
 
     private View makeSliderRow(String labelText, int dim) {
         LinearLayout row = new LinearLayout(mActivity);
@@ -919,11 +867,41 @@ public final class ThemePage {
             { setMargins(dp(8), dp(6), dp(8), dp(4)); }
         });
 
+        // 圆角/描边滑块收进可折叠容器：收起态只显示标题 + 预览条，
+        // 避免“收起状态下滑块还挂在最底部”
+        mShapeSliders = new LinearLayout(mActivity);
+        mShapeSliders.setOrientation(LinearLayout.VERTICAL);
         mCornerRow = (LinearLayout) makeSliderRow(SLIDER_LABELS[DIM_CORNER], DIM_CORNER);
-        wrap.addView(mCornerRow);
+        mShapeSliders.addView(mCornerRow);
         mStrokeRow = (LinearLayout) makeSliderRow(SLIDER_LABELS[DIM_STROKE], DIM_STROKE);
-        wrap.addView(mStrokeRow);
+        mShapeSliders.addView(mStrokeRow);
+        wrap.addView(mShapeSliders);
+        applyShapeSlidersExpanded(true);   // 形状只有两个滑块，常驻展开，不再套折叠
         return wrap;
+    }
+
+    /** 形状页滑块区展开/收起：收起时隐藏圆角+描边两条滑块，预览条仍实时变形 */
+    private void applyShapeSlidersExpanded(boolean expanded) {
+        mShapeSlidersExpanded = expanded;
+        if (mShapeSliders != null) {
+            mShapeSliders.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        }
+        TextView t = mShapeShapeToggle;
+        if (t != null) {
+            GradientDrawable d = new GradientDrawable();
+            d.setCornerRadius(dp(9));
+            if (expanded) {
+                d.setColor(alphaColor(mColorAccent, 0x26));
+                d.setStroke(dp(1), alphaColor(mColorAccent, 0x80));
+                t.setText("收起 \u25B4");
+            } else {
+                d.setColor(0x00000000);
+                d.setStroke(dp(1), alphaColor(mColorAccent, 0x4D));
+                t.setText("展开 \u25BE");
+            }
+            t.setBackground(d);
+            t.setTextColor(mColorAccent);
+        }
     }
 
     private View makeShapePreviewBar() {
@@ -1160,9 +1138,21 @@ public final class ThemePage {
         }
     }
 
+    private static final String MOTION_BOUND = "motionBound";
+    /** keyed tag 用的唯一 int key（不依赖资源 id，只要彼此不同且非 0） */
+    private static final int TAG_DEMO_KIND = 0x7A110001; // 记录已试播的“动效类型+选中态”
+    private static final int TAG_DEMO_ANIM = 0x7A110002; // 存放正在播放的 AnimatorSet
+    /** 是否让“选中”的动效 cell 常驻循环呼吸展示（false=每个只播一次，省电聚焦） */
+    private static final boolean MOTION_CELL_LOOP = false;
+
     private final class MotionCell implements CellRenderer {
         private final List<ThemeStore.MotionItem> items;
         MotionCell(List<ThemeStore.MotionItem> items) { this.items = items; }
+        /** 取第 index 个动效项（越界安全），供点击时“点一次播一次”取用 */
+        ThemeStore.MotionItem motionAt(int index) {
+            if (items == null || items.isEmpty()) return null;
+            return items.get(Math.max(0, Math.min(items.size() - 1, index)));
+        }
         @Override
         public void bind(TextView cell, int index, boolean selected) {
             ThemeStore.MotionItem it = items.get(Math.max(0, Math.min(items.size() - 1, index)));
@@ -1170,7 +1160,114 @@ public final class ThemePage {
             cell.setTextColor(selected ? mColorAccent : mColorText);
             cell.setText(it.name);
             cell.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            ThemeMotion.attach(cell, selected ? it.motion : ThemeMotion.snappy());
+            // ★ 每个 cell 绑一次：点击安全（只变淡、几何恒定，点击必达）+
+            //   自动试播自己的那一种动效。选中只改外观，绝不重绑、不重建。
+            if (!MOTION_BOUND.equals(cell.getTag())) {
+                ThemeMotion.reset(cell);
+                ThemeMotion.attachClickSafe(cell);
+                cell.setTag(MOTION_BOUND);
+            }
+            // ★ 点一次播一次：绑定时不再自动试播，只在点击该 cell 时播一次。
+            //   这里仅记住动效类型，供点击时取用；不触发任何动画。
+            final int effect = it.motion != null ? it.motion.effect : ThemeMotion.NONE;
+            cell.setTag(TAG_DEMO_KIND, effect + (selected ? "#sel" : "#off"));
+        }
+    }
+
+    /**
+     * ★ 动效网格 cell 自主试播：用「关键帧 {0→峰值→0}」，终点写死回 0，
+     * 即使被 cancel/切页打断也不会像 press/release 那样卡在歪斜态。
+     */
+    private void playCellDemo(final TextView cell, ThemeMotion m, boolean selected) {
+        if (cell == null || m == null) return;
+        stopCellDemo(cell);
+        final int eff = m.effect;
+        if (eff == ThemeMotion.NONE) { ThemeMotion.reset(cell); return; }
+        // ★读活源实时幅度（与预览卡 playDemo 同一套），滑块拖动后点 cell 立即按新幅度播
+        final ThemeMotion.Magnitude g = m.magnitude(ThemeMotion.ampOf(cell, m));
+        final float density = cell.getResources() != null
+                ? cell.getResources().getDisplayMetrics().density : 1f;
+        // 关键帧峰值由幅度派生：rotate/bounce/stretch/scale 均随滑块变化
+        final float rot = (eff == ThemeMotion.SPIN) ? Math.max(g.rotate, 360f * g.k)
+                : (eff == ThemeMotion.ROTATE || eff == ThemeMotion.JELLY
+                    || eff == ThemeMotion.BOUNCE) ? g.rotate : 0f;
+        final float tx = (eff == ThemeMotion.STRETCH) ? g.stretchX * density : 0f;
+        final float ty = (eff == ThemeMotion.BOUNCE) ? -g.bounce * density
+                       : (eff == ThemeMotion.STRETCH) ? g.stretchY * density : 0f;
+        final float sLo = (eff == ThemeMotion.SCALE || eff == ThemeMotion.JELLY) ? g.scaleX : 1f;
+        // ★ALPHA 动效：峰值变淡到 g.alpha，再回到本格“应有多选中态透明度”
+        final float baseAlpha = selected ? 1f : 0.82f;   // 与 refreshGridSelection 口径一致
+        final float aLo = (eff == ThemeMotion.ALPHA) ? Math.max(0.05f, g.alpha) : baseAlpha;
+        // 时长也跟随幅度（幅度越大略慢），与 press/release 观感一致
+        final long dur = Math.max(240L, g.pressDur + g.releaseDur);
+
+        final ObjectAnimator oRot = ObjectAnimator.ofFloat(cell, View.ROTATION, 0f, rot, 0f);
+        final ObjectAnimator oTx  = ObjectAnimator.ofFloat(cell, View.TRANSLATION_X, 0f, tx, 0f);
+        final ObjectAnimator oTy  = ObjectAnimator.ofFloat(cell, View.TRANSLATION_Y, 0f, ty, 0f);
+        final ObjectAnimator oSx  = ObjectAnimator.ofFloat(cell, View.SCALE_X, 1f, sLo, 1f);
+        final ObjectAnimator oSy  = ObjectAnimator.ofFloat(cell, View.SCALE_Y, 1f, sLo, 1f);
+        final ObjectAnimator oAl  = ObjectAnimator.ofFloat(cell, View.ALPHA, baseAlpha, aLo, baseAlpha);
+        final AnimatorSet set = new AnimatorSet();
+        set.playTogether(oRot, oTx, oTy, oSx, oSy, oAl);
+        set.setDuration(dur);
+        set.setInterpolator(new AccelerateDecelerateInterpolator());
+        if (MOTION_CELL_LOOP && selected) {
+            // AnimatorSet 没有 setRepeatCount/ setRepeatMode，需在每个子动画上设置
+            for (ObjectAnimator oa : new ObjectAnimator[]{oRot, oTx, oTy, oSx, oSy, oAl}) {
+                oa.setRepeatCount(ValueAnimator.INFINITE);
+                oa.setRepeatMode(ValueAnimator.REVERSE);
+            }
+        }
+        set.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animation) {
+                if (MOTION_CELL_LOOP && selected) return;
+                // ★不用 ThemeMotion.reset（它会把 alpha 硬设 1f，破坏未选中格的 0.82），
+                //   只归位几何，alpha 交回选中态口径
+                resetCellTransformKeepAlpha(cell, baseAlpha);
+            }
+            @Override public void onAnimationCancel(Animator animation) {
+                resetCellTransformKeepAlpha(cell, baseAlpha);
+            }
+        });
+        cell.setTag(TAG_DEMO_ANIM, set);
+        set.start();
+    }
+
+    /** 归位几何变换，但 alpha 回到“选中态应有值”而非硬编码 1f，避免压掉未选中格的 0.82 */
+    private void resetCellTransformKeepAlpha(View cell, float baseAlpha) {
+        if (cell == null) return;
+        cell.setRotation(0f);
+        cell.setRotationX(0f);
+        cell.setRotationY(0f);
+        cell.setTranslationX(0f);
+        cell.setTranslationY(0f);
+        cell.setScaleX(1f);
+        cell.setScaleY(1f);
+        cell.setAlpha(baseAlpha);
+    }
+
+    /** 停止某 cell 正在进行的试播动画并归位 */
+    private void stopCellDemo(View cell) {
+        if (cell == null) return;
+        Object tag = cell.getTag(TAG_DEMO_ANIM);
+        if (tag instanceof AnimatorSet) {
+            ((AnimatorSet) tag).cancel();
+            cell.setTag(TAG_DEMO_ANIM, null);
+        }
+        ThemeMotion.reset(cell);
+    }
+
+    private float dp2px(View v, float dp) {
+        return dp * (v != null && v.getResources() != null
+                ? v.getResources().getDisplayMetrics().density : 1f);
+    }
+
+    /** 停止某一页网格内所有 cell 的试播动画并归位（切走 Tab / 收起时调用，避免后台空转与残留） */
+    private void stopGridDemos(int which) {
+        GridLayout g = mGrids[which];
+        if (g == null) return;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            stopCellDemo(g.getChildAt(i));
         }
     }
 
@@ -1308,8 +1405,13 @@ public final class ThemePage {
     }
 
     /* ================= Accordion ================= */
-    private static final int ACC_COLS = 8;
+    private static final int ACC_COLS = 6;   // 收起态列数：单行 6 格
+    private static final int ACC_ROWS = 1;   // 收起态行数：单行，共显示 ACC_COLS*ACC_ROWS=6 个
     private static final int EXP_COLS = 7;
+    /** 收起态磁贴尺寸与间距（DP）。单行 6 格：窄胶囊，等宽填满一行 */
+    private static final int ACC_TILE_W_DP = 0;   // 0 = 等权填满（weight=1），避免 6 格留白或溢出
+    private static final int ACC_TILE_H_DP = 34;
+    private static final int ACC_GAP_DP = 3;
     private static final float CELL_TEXT_SP = 8f;
     private static final int CELL_RADIUS_DP = 6;
 
@@ -1335,34 +1437,45 @@ public final class ThemePage {
 
     private static final String GRID_TEMPLATE_TAG = "gridSlot:";
 
-    private void applyUniformGridHeight(@NonNull GridLayout g) {
-        if (mGridUniH > 0) {
-            g.setMinimumHeight(mGridUniH);
-            return;
-        }
-        g.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
-            @Override public void onGlobalLayout() {
-                measureGridBaseline();
+    /**
+     * FrameLayout 默认会把所有 child 按 MATCH_PARENT 量成自身大小，
+     * 叠了 4 个 Tab 页时，父级 WRAP_CONTENT 会被最高的那页顶住，
+     * 切到内容少的页就留一大片空白。这里只按「当前 VISIBLE 的那一页」算高度。
+     */
+    private static final class ShrinkFrame extends FrameLayout {
+        ShrinkFrame(@NonNull android.content.Context c) { super(c); }
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            int hSize = MeasureSpec.getSize(hSpec);
+            int hMode = MeasureSpec.getMode(hSpec);
+            int maxH = 0, maxW = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View c = getChildAt(i);
+                if (c.getVisibility() == GONE) continue;
+                measureChildWithMargins(c, wSpec, 0, hSpec, 0);
+                maxW = Math.max(maxW, c.getMeasuredWidth());
+                maxH = Math.max(maxH, c.getMeasuredHeight());
             }
-        });
+            int w = hMode == MeasureSpec.EXACTLY ? MeasureSpec.getSize(wSpec)
+                  : Math.max(getSuggestedMinimumWidth(), maxW + getPaddingLeft() + getPaddingRight());
+            int h = hMode == MeasureSpec.EXACTLY ? hSize
+                  : Math.max(getSuggestedMinimumHeight(), maxH + getPaddingTop() + getPaddingBottom());
+            setMeasuredDimension(w, h);
+        }
+    }
+
+    /**
+     * 不再做「收起态网格等高拉伸」。
+     * 旧实现会把所有收起态网格的 minimumHeight 撑到最矮那一格的高度，
+     * 结果每个 Tab 下方都留一大坨空白（截图里配色页半屏空白就是它干的）。
+     * 现在收起态高度 = 内容真实高度，有多少内容占多高。
+     */
+    private void applyUniformGridHeight(@NonNull GridLayout g) {
+        g.setMinimumHeight(0);
     }
 
     private void measureGridBaseline() {
-        int h = 0;
-        for (int i = 0; i < mGrids.length; i++) {
-            GridLayout g = mGrids[i];
-            if (g == null) continue;
-            if (mExpanded == i) continue;
-            int ch = g.getMeasuredHeight();
-            if (ch <= 0) ch = g.getHeight();
-            if (ch > h) h = ch;
-        }
-        if (h <= 0) return;
-        if (mGridUniH == h) return;
-        mGridUniH = h;
-        for (int i = 0; i < mGrids.length; i++) {
-            if (mGrids[i] != null && i != mExpanded) mGrids[i].setMinimumHeight(h);
-        }
+        // 保留空壳，避免旧调用点报错；逻辑已废弃
     }
 
     private final CellRenderer[] mRenderers = new CellRenderer[4];
@@ -1425,8 +1538,20 @@ public final class ThemePage {
         final int gen = mRenderGen[which];
         host.removeAllViews();
         host.setColumnCount(expanded ? EXP_COLS : ACC_COLS);
+        // 对齐：GridLayout 既没有 setGravity()，其 LayoutParams 也没有 gravity 字段
+        // （那是 LinearLayout/FrameLayout 的）。GridLayout 自身对齐用 setAlignmentMode，
+        // 外层 LinearLayout.LayoutParams.gravity 负责整块水平填充/居中。
+        host.setAlignmentMode(expanded ? GridLayout.ALIGN_BOUNDS : GridLayout.ALIGN_MARGINS);
+        android.view.ViewGroup.LayoutParams hostLp = host.getLayoutParams();
+        if (hostLp instanceof LinearLayout.LayoutParams) {
+            ((LinearLayout.LayoutParams) hostLp).gravity =
+                    expanded ? Gravity.FILL_HORIZONTAL : Gravity.CENTER_HORIZONTAL;
+            host.setLayoutParams(hostLp);
+        }
         mRenderers[which] = renderer;
-        final int show = expanded ? total : Math.min(ACC_COLS, total);
+        // 收起态也建全部 cell（展开关建），只把首行之外的 GONE，
+        // 这样 展开/收起 只需切 visibility，不必重建；列数由 ACC_COLS 决定首行几个。
+        final int show = total;
         for (int i = 0; i < show; i++) {
             final int idx = i;
             TextView cell = makeCell();
@@ -1434,14 +1559,23 @@ public final class ThemePage {
             cell.setOnClickListener(v -> {
                 if (mRenderGen[which] != gen) return;
                 setPick(which, idx);
-                bumpCell(v);
+                // ★ 选中只做「就地刷新」：改背景/字重。不调 rebuildOne()，cell 不重建。
+                mBuiltSel[which] = idx;          // 同步缓存，防止 rebuildOne 误判为脏
+                refreshGridSelection(which, host, idx);
                 syncShapePreviewBar();
-                rebuildOne(which);
                 syncGridTitles();
                 refreshPreview();
                 if (which == 0) toastPick(which, idx);
+                // ★ 点一次播一次：动效页里，被点的 cell 播一次自己的动效。
+                //   关键帧 {0→峰值→0} 自带归位，不会卡歪；点谁谁动，不点不动、不耗电。
+                if (which == 3 && renderer instanceof MotionCell) {
+                    ThemeStore.MotionItem mi = ((MotionCell) renderer).motionAt(idx);
+                    if (mi != null) playCellDemo((TextView) v, mi.motion, false);
+                }
             });
             host.addView(cell, cellLp(expanded, i, show));
+            // 新建 cell 默认 VISIBLE；若本页正处于收起态，单行 6 格(ACC_COLS*ACC_ROWS)之外的先藏起来
+            if (!expanded && i >= ACC_COLS * ACC_ROWS) cell.setVisibility(View.GONE);
         }
     }
 
@@ -1462,15 +1596,24 @@ public final class ThemePage {
         final int cols = Math.max(1, expanded ? EXP_COLS : ACC_COLS);
         if (posInRow < 0) posInRow = 0;
         if (posInRow >= cols) posInRow = cols - 1;
-        lp.width = 0;
-        lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-        lp.setMargins(dp(1), dp(2), dp(1), dp(2));
         if (expanded) {
+            // 展开态：等权自适应，铺满整行（7 列全量）
+            lp.width = 0;
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            lp.setMargins(dp(1), dp(2), dp(1), dp(2));
             lp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1, 1f);
             lp.rowSpec = GridLayout.spec(GridLayout.UNDEFINED, 1);
         } else {
-            lp.columnSpec = GridLayout.spec(posInRow, 1, 1f);
-            lp.rowSpec = GridLayout.spec(0, 1);
+            // 收起态：单行 6 格窄胶囊。width=0 + weight=1 等权铺满整行，
+            // 不用固定宽，避免窄屏溢出 / 宽屏两侧留白；host gravity 居中兜底。
+            lp.width = (ACC_TILE_W_DP > 0) ? dp(ACC_TILE_W_DP) : 0;
+            lp.height = dp(ACC_TILE_H_DP);
+            final int g = dp(ACC_GAP_DP);
+            lp.setMargins(g, g, g, g);
+            lp.columnSpec = (ACC_TILE_W_DP > 0)
+                    ? GridLayout.spec(posInRow % cols, 1)
+                    : GridLayout.spec(GridLayout.UNDEFINED, 1, 1f);
+            lp.rowSpec = GridLayout.spec(expanded ? (posInRow / cols) : 0, 1);
         }
         return lp;
     }
@@ -1513,7 +1656,32 @@ public final class ThemePage {
         }
     }
 
+    /**
+     * 收起态不是整块 GONE，而是「至少留一行」：
+     * 让首行 child 保持 VISIBLE、其余 GONE，GridLayout 自然只占一行的高度。
+     * 这样既没有大面积空白，又保留了「还有更多」的视觉暗示，
+     * 点「展开」或点标题才有地方长出来。展开则全部 VISIBLE。
+     */
+    private void syncGridVisibility() {
+        for (int i = 0; i < 4; i++) {
+            if (i == 1) continue;                       // 形状页没有网格手风琴
+            GridLayout g = mGrids[i];
+            if (g == null) continue;
+            boolean expanded = (mExpanded == i);
+            final int visibleCount = expanded ? Integer.MAX_VALUE : ACC_COLS * ACC_ROWS;
+            for (int j = 0; j < g.getChildCount(); j++) {
+                View c = g.getChildAt(j);
+                if (c == null) continue;
+                boolean show = expanded || j < visibleCount;    // 收起时只放单行 ACC_COLS*ACC_ROWS 个
+                if (show != (c.getVisibility() == View.VISIBLE)) {
+                    c.setVisibility(show ? View.VISIBLE : View.GONE);
+                }
+            }
+        }
+    }
+
     private void syncGridTitles() {
+        syncGridVisibility();
         String[] base = { "配色", "形状", "材质", "动效" };
         for (int i = 0; i < 4; i++) {
             if (i == 1) {
@@ -1658,7 +1826,7 @@ public final class ThemePage {
             sb.append("胶囊");
         } else {
             final int cornerPct = Math.max(0, Math.min(100, mStrength[DIM_CORNER]));
-            if (cornerPct == 0) { sb.append("直角"); } else
+            if (cornerPct == 0) sb.append("直角"); else
             if (cornerPct >= 99) sb.append("满圆角");
             else sb.append(pct(cornerPct));
         }
