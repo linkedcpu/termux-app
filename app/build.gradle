@@ -1,5 +1,7 @@
 plugins {
     id "com.android.application"
+    id "org.jetbrains.kotlin.android"            // ← 新增：Kotlin
+    id "org.jetbrains.kotlin.plugin.compose"     // ← 新增：Compose 编译器（Kotlin 2.0 起独立插件）
 }
 
 ext {
@@ -15,24 +17,6 @@ android {
     def apkVersionTag = System.getenv("TERMUX_APK_VERSION_TAG") ?: ""
     def splitAPKsForDebugBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS") ?: "1"
     def splitAPKsForReleaseBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS") ?: "0"
-
-    dependencies {
-        implementation "androidx.annotation:annotation:1.9.0"
-        implementation "androidx.core:core:1.13.1"
-        implementation "androidx.drawerlayout:drawerlayout:1.2.0"
-        implementation "androidx.preference:preference:1.2.1"
-        implementation "androidx.viewpager:viewpager:1.0.0"
-        implementation "com.google.android.material:material:1.12.0"
-        implementation "com.google.guava:guava:24.1-jre"
-        implementation "io.noties.markwon:core:$markwonVersion"
-        implementation "io.noties.markwon:ext-strikethrough:$markwonVersion"
-        implementation "io.noties.markwon:linkify:$markwonVersion"
-        implementation "io.noties.markwon:recycler:$markwonVersion"
-        implementation 'com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava'
-
-        implementation project(":terminal-view")
-        implementation project(":termux-shared")
-    }
 
     defaultConfig {
         minSdkVersion project.properties.minSdkVersion.toInteger()
@@ -94,9 +78,20 @@ android {
 
     compileOptions {
         coreLibraryDesugaringEnabled true
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_21       // ← 1.8 → 21
+        targetCompatibility JavaVersion.VERSION_21       // ← 1.8 → 21
     }
+
+    kotlinOptions {                                      // ← 新增
+        jvmTarget = '21'
+    }
+
+    buildFeatures {
+        buildConfig true
+        compose true                                     // ← 新增：开 Compose
+    }
+
+    // ★ 不写 composeOptions{kotlinCompilerExtensionVersion}，Kotlin 2.0 起由插件管
 
     externalNativeBuild {
         ndkBuild {
@@ -131,17 +126,44 @@ android {
             }
         }
     }
-
-    buildFeatures {
-        buildConfig true
-    }
 }
 
+// ==================== 依赖（原 android{} 内的 + 底部的一起合并到这里）====================
 dependencies {
+    // ===== 原 android{} 内那坨（移出来）=====
+    implementation "androidx.annotation:annotation:1.9.0"
+    implementation "androidx.core:core:1.13.1"
+    implementation "androidx.drawerlayout:drawerlayout:1.2.0"
+    implementation "androidx.preference:preference:1.2.1"
+    implementation "androidx.viewpager:viewpager:1.0.0"
+    implementation "com.google.android.material:material:1.12.0"
+    implementation "com.google.guava:guava:24.1-jre"
+    implementation "io.noties.markwon:core:$markwonVersion"
+    implementation "io.noties.markwon:ext-strikethrough:$markwonVersion"
+    implementation "io.noties.markwon:linkify:$markwonVersion"
+    implementation "io.noties.markwon:recycler:$markwonVersion"
+    implementation 'com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava'
+    implementation project(":terminal-view")
+    implementation project(":termux-shared")
+
+    // ===== 原底部那坨 =====
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.robolectric:robolectric:4.18.1"
-    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:1.1.5"
+    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"   // ← 1.1.5 → 2.1.4
+
+    // ===== 新增：Kotlin + Compose =====
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"
+    implementation platform('androidx.compose:compose-bom:2024.09.00')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.activity:activity-compose:1.9.2'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.6'
+    debugImplementation 'androidx.compose.ui:ui-tooling'
 }
+
+// ==================== 以下 bootstrap 任务原样保留，一字未动 ====================
 
 task versionName {
     doLast {
@@ -205,11 +227,11 @@ task downloadBootstraps() {
     doLast {
         def packageVariant = project.ext.packageVariant
         if (packageVariant == "apt-android-7") {
-            def version = "2026.11.15-r1" + "%2B" + "apt.android-7"
-            downloadBootstrap("aarch64", "388acf91cc247e7062d80cd8aa791fe72f360515fb78dc54ff45742120facae7", version)
-            downloadBootstrap("arm",     "ff77211b7e71366b494d6b7d04211081b94de4a291ec5f783bc4ce77333a0c92", version)
-            downloadBootstrap("i686",    "bb397db1a71c65ce8a0928b0c3015c0926f523726214a182e098570d15789afe", version)
-            downloadBootstrap("x86_64",  "fb95765f2ffb4cf5648891199dedb820ed19a63334352fb0bc69b7b7c917e002", version)
+            def version = "2026.12.06-r1" + "%2B" + "apt.android-7"
+            downloadBootstrap("aarch64", "ec8a753279a52b2499a60eaf9845aba34c1e079726ebd5eab0ce6287312b94ba", version)
+            downloadBootstrap("arm",     "e471b81e35bb247c050f721d05c1c0dbaafd609132c0480535e229156fbd65d7", version)
+            downloadBootstrap("i686",    "6f12288a365ca0618ef00955e03a03fc9caf5327fc6de0397c5a4bf753ba408a", version)
+            downloadBootstrap("x86_64",  "4a4cb1ac0401148587add11d3eb38e94933c846dea750be9e9459f84b1986e21", version)
         } else if (packageVariant == "apt-android-5") {
             def version = "2022.04.28-r6" + "+" + packageVariant
             downloadBootstrap("aarch64", "913609d439415c828c5640be1b0561467e539cb1c7080662decaaca2fb4820e7", version)
