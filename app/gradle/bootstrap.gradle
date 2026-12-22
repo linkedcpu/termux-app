@@ -1,0 +1,147 @@
+// ========== Bootstrap 下载配置 ==========
+project.ext.ghProxy = System.getenv("GH_PROXY") ?: "https://gh-proxy.org/"
+project.ext.githubBase = "https://github.com/linkedcpu/termux-packages/releases/latest/download/"
+project.ext.localSumsFile = new File(projectDir, "src/main/cpp/sha256sums.txt")
+
+def downloadBootstrap(String arch, String expectedChecksum) {
+    def remoteUrl = project.ext.ghProxy + project.ext.githubBase + "bootstrap-" + arch + ".zip"
+    downloadBootstrapFromUrl(arch, expectedChecksum, remoteUrl)
+}
+
+def downloadBootstrapFromUrl(String arch, String expectedChecksum, String remoteUrl) {
+    def digest = java.security.MessageDigest.getInstance("SHA-256")
+    def localUrl = "src/main/cpp/bootstrap-" + arch + ".zip"
+    def file = new File(projectDir, localUrl)
+    if (file.exists()) {
+        digest.reset()
+        def buffer = new byte[8192]
+        def input = new FileInputStream(file)
+        while (true) {
+            def readBytes = input.read(buffer)
+            if (readBytes < 0) break
+            digest.update(buffer, 0, readBytes)
+        }
+        input.close()
+        def checksum = new BigInteger(1, digest.digest()).toString(16)
+        while (checksum.length() < 64) { checksum = "0" + checksum }
+        if (checksum == expectedChecksum) {
+            logger.quiet("bootstrap-" + arch + ".zip already up-to-date")
+            return
+        } else {
+            logger.quiet("Hash mismatch for " + localUrl + ", re-downloading...")
+            file.delete()
+        }
+    }
+
+    digest.reset()
+    logger.quiet("Downloading " + remoteUrl + " ...")
+    file.parentFile.mkdirs()
+    def out = new BufferedOutputStream(new FileOutputStream(file))
+    def connection = new URL(remoteUrl).openConnection()
+    connection.setInstanceFollowRedirects(true)
+    def digestStream = new java.security.DigestInputStream(connection.inputStream, digest)
+    out << digestStream
+    out.close()
+
+    def checksum = new BigInteger(1, digest.digest()).toString(16)
+    while (checksum.length() < 64) { checksum = "0" + checksum }
+    if (checksum != expectedChecksum) {
+        file.delete()
+        throw new GradleException("Wrong checksum for " + remoteUrl + ": expected: " + expectedChecksum + ", actual: " + checksum)
+    }
+    logger.quiet("bootstrap-" + arch + ".zip downloaded and verified")
+}
+
+def parseSumsFile(File f) {
+    def checksums = [:]
+    f.eachLine { line ->
+        def parts = line.trim().split(/\s+/)
+        if (parts.length >= 2) {
+            def name = parts[1]
+            if (name ==~ /bootstrap-(aarch64|arm|i686|x86_64)\.zip/) {
+                def arch = name.replace("bootstrap-", "").replace(".zip", "")
+                checksums[arch] = parts[0]
+            }
+        }
+    }
+    return checksums
+}
+
+def fetchRemoteHashes() {
+    def sumsUrl = project.ext.ghProxy + project.ext.githubBase + "sha256sums.txt"
+    logger.quiet("Fetching checksums from " + sumsUrl)
+    def tempFile = new File(projectDir, "src/main/cpp/sha256sums-temp.txt")
+    tempFile.parentFile.mkdirs()
+    try {
+        tempFile.withOutputStream { out -> out << new URL(sumsUrl).openStream() }
+    } catch (Exception e) {
+        logger.warn("gh-proxy 不可用，尝试直连 GitHub...")
+        def directUrl = project.ext.githubBase + "sha256sums.txt"
+        tempFile.withOutputStream { out -> out << new URL(directUrl).openStream() }
+    }
+    project.ext.localSumsFile.withWriter { w ->
+        tempFile.eachLine { line -> w.writeLine(line) }
+    }
+    def checksums = parseSumsFile(project.ext.localSumsFile)
+    tempFile.delete()
+    logger.quiet("Hash cache saved to sha256sums.txt")
+    return checksums
+}
+
+clean {
+    doLast {
+        def tree = fileTree(new File(projectDir, 'src/main/cpp'))
+        tree.include 'bootstrap-*.zip'
+        tree.each { it.delete() }
+        if (project.ext.localSumsFile.exists()) project.ext.localSumsFile.delete()
+    }
+}
+
+task refreshBootstrapHashes() {
+    doLast {
+        if (project.ext.packageVariant == "apt-android-7") {
+            def checksums = fetchRemoteHashes()
+            logger.quiet("✅ Hash cache refreshed: " + checksums)
+        } else {
+            logger.quiet("Skipped (only for apt-android-7)")
+        }
+    }
+}
+
+task downloadBootstraps() {
+    doLast {
+        def packageVariant = project.ext.packageVariant
+        if (packageVariant == "apt-android-7") {
+            def checksums = [:]
+            if (project.ext.localSumsFile.exists()) {
+                logger.quiet("使用本地 hash 缓存 (sha256sums.txt)")
+                checksums = parseSumsFile(project.ext.localSumsFile)
+            } else {
+                logger.quiet("本地 hash 缓存不存在，自动拉取...")
+                checksums = fetchRemoteHashes()
+            }
+
+            downloadBootstrap("aarch64", checksums["aarch64"])
+            downloadBootstrap("arm",     checksums["arm"])
+            downloadBootstrap("i686",    checksums["i686"])
+            downloadBootstrap("x86_64",  checksums["x86_64"])
+
+        } else if (packageVariant == "apt-android-5") {
+            def officialBase = "https://github.com/termux/termux-packages/releases/download/bootstrap-2022.04.28-r6/"
+            logger.quiet("Using official Termux bootstrap for apt-android-5")
+            downloadBootstrapFromUrl("aarch64", "913609d439415c828c5640be1b0561467e539cb1c7080662decaaca2fb4820e7", officialBase + "bootstrap-aarch64.zip")
+            downloadBootstrapFromUrl("arm",     "26bfb45304c946170db69108e5eb6e3641aad751406ce106c80df80cad2eccf8", officialBase + "bootstrap-arm.zip")
+            downloadBootstrapFromUrl("i686",    "46dcfeb5eef67ba765498db9fe4c50dc4690805139aa0dd141a9d8ee0693cd27", officialBase + "bootstrap-i686.zip")
+            downloadBootstrapFromUrl("x86_64",  "615b590679ee8cd885b7fd2ff9473c845e920f9b422f790bb158c63fe42b8481", officialBase + "bootstrap-x86_64.zip")
+
+        } else {
+            throw new GradleException("Unsupported TERMUX_PACKAGE_VARIANT \"" + packageVariant + "\"")
+        }
+    }
+}
+
+afterEvaluate {
+    android.applicationVariants.all { variant ->
+        variant.javaCompileProvider.get().dependsOn(downloadBootstraps)
+    }
+}

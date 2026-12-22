@@ -1,0 +1,317 @@
+// ==================== Bergamot 构建链 ====================
+
+ext {
+    bergamotBuildBin = file("../3rd-party/bergamot-translator/build/app/bergamot")
+    bergamotBuildSha = file("../3rd-party/bergamot-translator/build/app/bergamot.sha256")
+    bergamotAssetBin = file("src/main/assets/bergamot/bin/bergamot")
+    bergamotAssetSha = file("src/main/assets/bergamot/bin/bergamot.sha256")
+}
+
+// ===== 质量模式固定参数 =====
+def BEAM_SIZE = 4
+def MAX_LEN_BREAK = 512
+def MINI_BATCH_WORDS = 2048
+def MAX_LEN_FACTOR = 4.0
+def WORKSPACE = 512
+def GEMM_PRECISION = "int8shiftAlphaAll"
+
+def isBergamotUpToDate() {
+    try {
+        File assetBin = project.ext.bergamotAssetBin as File
+        File assetSha = project.ext.bergamotAssetSha as File
+        if (!assetBin.exists() || !assetSha.exists()) return false
+        if (assetBin.length() <= 0) return false
+        def expected = assetSha.text?.trim()
+        if (!expected) return false
+        def actual = sha256(assetBin)
+        return actual != null && actual == expected
+    } catch (Exception e) {
+        logger.quiet("  ⚠ bergamot cache check failed (${e.message}), will rebuild")
+        return false
+    }
+}
+
+task buildBergamot(type: Exec) {
+    group = "bergamot"
+    description = "Build bergamot-translator"
+    onlyIf { !isBergamotUpToDate() }
+    def termuxPrefix = System.getenv("PREFIX") ?: "/data/data/com.termux/files/usr"
+    commandLine "$termuxPrefix/bin/bash", "${project.rootDir}/3rd-party/bergamot-translator/termux_build_bergamot.sh"
+    outputs.file project.ext.bergamotBuildBin as File
+    outputs.file project.ext.bergamotBuildSha as File
+}
+
+task copyBergamot {
+    group = "bergamot"
+    description = "Copies bergamot binary + sha256 into assets"
+    dependsOn buildBergamot
+    onlyIf { !isBergamotUpToDate() }
+    doLast {
+        File binSrc = project.ext.bergamotBuildBin as File
+        File shaSrc = project.ext.bergamotBuildSha as File
+        File binDest = project.ext.bergamotAssetBin as File
+        File shaDest = project.ext.bergamotAssetSha as File
+        file("src/main/assets/bergamot/bin").mkdirs()
+        if (!binSrc.exists()) throw new GradleException("bergamot binary not found: ${binSrc}")
+        binDest.bytes = binSrc.bytes
+        binDest.setExecutable(true, false)
+        shaDest.text = shaSrc.exists() ? shaSrc.text : sha256(binDest)
+        println "  ✓ bergamot → assets (${(binDest.length() / 1048576).intValue()} MB)"
+    }
+}
+
+task downloadBergamotModels {
+    description = "Downloads bergamot models (quality mode, hardcoded keys)"
+    group = "bergamot"
+    doLast {
+        def modelsRoot = file("src/main/assets/bergamot/models")
+        def cacheDir = file("${buildDir}/bergamot_models_cache")
+        [modelsRoot, cacheDir].each { it.mkdirs() }
+
+        def jsonFile = new File(cacheDir, "models.json")
+        def lockFile = new File(cacheDir, "models.lock")
+
+        if (!jsonFile.exists() || jsonFile.length() < 100) {
+            println "  ↓ downloading models.json ..."
+            downloadFile("https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/db/models.json", jsonFile)
+        }
+
+        def root = new groovy.json.JsonSlurper().parse(jsonFile)
+        def baseUrl = root.baseUrl?.toString()?.replaceAll('/$', '')
+        def models = root.models
+        if (!baseUrl || !models) throw new GradleException("Invalid registry")
+
+        def oldLock = lockFile.exists() ? new groovy.json.JsonSlurper().parse(lockFile) : [:]
+        def newLock = [:]
+
+        println "  🎯 Quality Mode: HIGH (beam=${BEAM_SIZE}, ${GEMM_PRECISION})"
+
+        // ============================================================
+        // en-zh: 硬编码用 base（第一个 entry）
+        // files keys: model, lexicalShortlist, srcVocab, trgVocab
+        // ============================================================
+        def enzhEntry = (models.get("en-zh") as List)?.get(0)
+        if (enzhEntry) {
+            def localDir = "enzh"
+            def pairDir = new File(modelsRoot, localDir)
+            pairDir.mkdirs()
+            newLock[localDir] = [:]
+            println "  📌 en-zh: '${enzhEntry.architecture}' (params: ${enzhEntry.modelStatistics?.parameters})"
+
+            // model
+            def modelInfo = enzhEntry.files.model
+            downloadAndGunzip("${baseUrl}/${modelInfo.path}", pairDir, newLock[localDir], modelInfo.uncompressedHash?.toString())
+
+            // lexicalShortlist
+            def lexInfo = enzhEntry.files.lexicalShortlist
+            downloadAndGunzip("${baseUrl}/${lexInfo.path}", pairDir, newLock[localDir], null)
+
+            // srcVocab
+            def srcVocabInfo = enzhEntry.files.srcVocab
+            downloadAndGunzip("${baseUrl}/${srcVocabInfo.path}", pairDir, newLock[localDir], null)
+
+            // trgVocab
+            def trgVocabInfo = enzhEntry.files.trgVocab
+            downloadAndGunzip("${baseUrl}/${trgVocabInfo.path}", pairDir, newLock[localDir], null)
+
+            // 生成 YAML
+            def modelName = modelInfo.path.toString().replaceAll('.*/', '').replaceAll(/\.gz$/, '')
+            def lexName = lexInfo.path.toString().replaceAll('.*/', '').replaceAll(/\.gz$/, '')
+            def srcVocabName = srcVocabInfo.path.toString().replaceAll('.*/', '').replaceAll(/\.gz$/, '')
+            def trgVocabName = trgVocabInfo.path.toString().replaceAll('.*/', '').replaceAll(/\.gz$/, '')
+
+            new File(pairDir, "${localDir}.yml").text = """models:
+  - ${modelName}
+vocabs:
+  - ${srcVocabName}
+  - ${trgVocabName}
+shortlist:
+  - ${lexName}
+  - 50
+  - 50
+beam-size: ${BEAM_SIZE}
+normalize: 1.0
+word-penalty: 0
+max-length-break: ${MAX_LEN_BREAK}
+mini-batch-words: ${MINI_BATCH_WORDS}
+max-length-factor: ${MAX_LEN_FACTOR}
+skip-cost: false
+cpu-threads: 4
+gemm-precision: ${GEMM_PRECISION}
+workspace: ${WORKSPACE}
+quiet: true
+quiet-translation: true
+"""
+            println "  ✓ enzh.yml generated"
+        }
+
+        // ============================================================
+        // zh-en: 硬编码用 base（Release Desktop，第一个 entry）
+        // files keys: model, lexicalShortlist, vocab
+        // ============================================================
+        def zhenEntry = (models.get("zh-en") as List)?.get(0)
+        if (zhenEntry) {
+            def localDir = "zhen"
+            def pairDir = new File(modelsRoot, localDir)
+            pairDir.mkdirs()
+            newLock[localDir] = [:]
+            println "  📌 zh-en: '${zhenEntry.architecture}' (params: ${zhenEntry.modelStatistics?.parameters})"
+
+            // model
+            def modelInfo = zhenEntry.files.model
+            downloadAndGunzip("${baseUrl}/${modelInfo.path}", pairDir, newLock[localDir], modelInfo.uncompressedHash?.toString())
+
+            // lexicalShortlist
+            def lexInfo = zhenEntry.files.lexicalShortlist
+            downloadAndGunzip("${baseUrl}/${lexInfo.path}", pairDir, newLock[localDir], null)
+
+            // vocab（只有一个，key 是 "vocab"）
+            def vocabInfo = zhenEntry.files.vocab
+            downloadAndGunzip("${baseUrl}/${vocabInfo.path}", pairDir, newLock[localDir], null)
+
+            // 生成 YAML
+            def modelName = modelInfo.path.toString().replaceAll('.*/', '').replaceAll(/\.gz$/, '')
+            def lexName = lexInfo.path.toString().replaceAll('.*/', '').replaceAll(/\.gz$/, '')
+            def vocabName = vocabInfo.path.toString().replaceAll('.*/', '').replaceAll(/\.gz$/, '')
+
+            new File(pairDir, "${localDir}.yml").text = """models:
+  - ${modelName}
+vocabs:
+  - ${vocabName}
+  - ${vocabName}
+shortlist:
+  - ${lexName}
+  - 50
+  - 50
+beam-size: ${BEAM_SIZE}
+normalize: 1.0
+word-penalty: 0
+max-length-break: ${MAX_LEN_BREAK}
+mini-batch-words: ${MINI_BATCH_WORDS}
+max-length-factor: ${MAX_LEN_FACTOR}
+skip-cost: false
+cpu-threads: 4
+gemm-precision: ${GEMM_PRECISION}
+workspace: ${WORKSPACE}
+quiet: true
+quiet-translation: true
+"""
+            println "  ✓ zhen.yml generated"
+        }
+
+        lockFile.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(newLock))
+        println "✓ Done. Models ready."
+    }
+}
+
+// ==================== 工具方法 ====================
+
+def downloadAndGunzip(String url, File destDir, Map lockMap, String expectedHash) {
+    def gzName = url.replaceAll('.*/', '')
+    def rawName = gzName.replaceAll(/\.gz$/, '')
+    def target = new File(destDir, rawName)
+    def gzTarget = new File(destDir, gzName)
+
+    // 已存在且 hash 匹配则跳过
+    if (target.exists() && target.length() > 0) {
+        if (!expectedHash || sha256(target) == expectedHash) {
+            println "  ✓ ${rawName} (exists)"
+            lockMap[rawName] = expectedHash ?: sha256(target)
+            return
+        }
+        target.delete()
+    }
+    [target, gzTarget].each { if (it.exists()) it.delete() }
+
+    // 下载
+    println "  ↓ ${gzName} ..."
+    downloadWithRetry(url, gzTarget, 3)
+
+    // 验证 gzip 完整性
+    if (!verifyGzip(gzTarget)) throw new GradleException("gzip corrupted: ${gzName}")
+
+    // 解压
+    gunzip(gzTarget, target)
+
+    // hash 校验
+    if (expectedHash && sha256(target) != expectedHash)
+        throw new GradleException("Hash mismatch: ${rawName}")
+
+    gzTarget.delete()
+    lockMap[rawName] = expectedHash ?: sha256(target)
+    println "  ✓ ${rawName} (${(target.length() / 1048576).intValue()} MB)"
+}
+
+def downloadFile(String url, File dest) {
+    new URL(url).withInputStream { is ->
+        dest.withOutputStream { os ->
+            def buf = new byte[8192]; int n
+            while ((n = is.read(buf)) != -1) os.write(buf, 0, n)
+        }
+    }
+}
+
+def downloadWithRetry(String url, File dest, int maxRetries) {
+    for (int i = 0; i < maxRetries; i++) {
+        try {
+            def conn = new URL(url).openConnection()
+            conn.setConnectTimeout(30000)
+            conn.setReadTimeout(120000)
+            conn.connect()
+            if (conn.getResponseCode() != 200) throw new IOException("HTTP ${conn.getResponseCode()}")
+            dest.withOutputStream { os -> os << conn.getInputStream() }
+            return
+        } catch (Exception e) {
+            dest.delete()
+            if (i == maxRetries - 1) throw new GradleException("Download failed: ${url}", e)
+            println "  ⚠ retry ${i+1}/${maxRetries}: ${e.message}"
+            Thread.sleep(3000)
+        }
+    }
+}
+
+def gunzip(File gz, File out) {
+    new FileOutputStream(out).withStream { os ->
+        new java.util.zip.GZIPInputStream(new FileInputStream(gz)).withStream { gis ->
+            def buf = new byte[8192]; int n
+            while ((n = gis.read(buf)) != -1) os.write(buf, 0, n)
+        }
+    }
+}
+
+def verifyGzip(File f) {
+    try {
+        new java.util.zip.GZIPInputStream(new FileInputStream(f)).withStream { gis ->
+            def buf = new byte[8192]
+            while (gis.read(buf) != -1) {}
+        }
+        return true
+    } catch (Exception e) { return false }
+}
+
+def sha256(File f) {
+    def d = java.security.MessageDigest.getInstance("SHA-256")
+    f.withInputStream { is ->
+        def buf = new byte[8192]; int n
+        while ((n = is.read(buf)) != -1) d.update(buf, 0, n)
+    }
+    return d.digest().collect { String.format("%02x", it) }.join("")
+}
+
+task cleanBergamot(type: Delete) {
+    group = "bergamot"
+    description = "Removes all bergamot assets"
+    delete file("src/main/assets/bergamot")
+    delete file("${buildDir}/bergamot_models_cache")
+    delete file("../3rd-party/bergamot-translator/build")
+}
+
+afterEvaluate {
+    android.applicationVariants.all { variant ->
+        def mergeTask = tasks.findByName("merge${variant.name.capitalize()}Assets")
+        if (mergeTask != null) {
+            mergeTask.dependsOn copyBergamot
+            mergeTask.dependsOn downloadBergamotModels
+        }
+    }
+}

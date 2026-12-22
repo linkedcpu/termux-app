@@ -1,8 +1,11 @@
 plugins {
     id "com.android.application"
-    id "org.jetbrains.kotlin.android"            // ← 新增：Kotlin
-    id "org.jetbrains.kotlin.plugin.compose"     // ← 新增：Compose 编译器（Kotlin 2.0 起独立插件）
+    id "org.jetbrains.kotlin.android"
+    id "org.jetbrains.kotlin.plugin.compose"
 }
+
+apply from: 'gradle/bootstrap.gradle'
+apply from: 'gradle/bergamot.gradle'
 
 ext {
     packageVariant = System.getenv("TERMUX_PACKAGE_VARIANT") ?: "apt-android-7"
@@ -78,20 +81,18 @@ android {
 
     compileOptions {
         coreLibraryDesugaringEnabled true
-        sourceCompatibility JavaVersion.VERSION_21       // ← 1.8 → 21
-        targetCompatibility JavaVersion.VERSION_21       // ← 1.8 → 21
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
     }
 
-    kotlinOptions {                                      // ← 新增
+    kotlinOptions {
         jvmTarget = '21'
     }
 
     buildFeatures {
         buildConfig true
-        compose true                                     // ← 新增：开 Compose
+        compose true
     }
-
-    // ★ 不写 composeOptions{kotlinCompilerExtensionVersion}，Kotlin 2.0 起由插件管
 
     externalNativeBuild {
         ndkBuild {
@@ -128,9 +129,7 @@ android {
     }
 }
 
-// ==================== 依赖（原 android{} 内的 + 底部的一起合并到这里）====================
 dependencies {
-    // ===== 原 android{} 内那坨（移出来）=====
     implementation "androidx.annotation:annotation:1.9.0"
     implementation "androidx.core:core:1.13.1"
     implementation "androidx.drawerlayout:drawerlayout:1.2.0"
@@ -146,12 +145,10 @@ dependencies {
     implementation project(":terminal-view")
     implementation project(":termux-shared")
 
-    // ===== 原底部那坨 =====
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.robolectric:robolectric:4.18.1"
-    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"   // ← 1.1.5 → 2.1.4
+    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"
 
-    // ===== 新增：Kotlin + Compose =====
     implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"
     implementation platform('androidx.compose:compose-bom:2024.09.00')
     implementation 'androidx.compose.ui:ui'
@@ -162,8 +159,6 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.6'
     debugImplementation 'androidx.compose.ui:ui-tooling'
 }
-
-// ==================== 以下 bootstrap 任务原样保留，一字未动 ====================
 
 task versionName {
     doLast {
@@ -176,441 +171,6 @@ def validateVersionName(String versionName) {
         throw new GradleException("The versionName '"  + versionName + "' is not a valid semantic version.")
 }
 
-def downloadBootstrap(String arch, String expectedChecksum, String version) {
-    def digest = java.security.MessageDigest.getInstance("SHA-256")
-    def localUrl = "src/main/cpp/bootstrap-" + arch + ".zip"
-    def file = new File(projectDir, localUrl)
-    if (file.exists()) {
-        def buffer = new byte[8192]
-        def input = new FileInputStream(file)
-        while (true) {
-            def readBytes = input.read(buffer)
-            if (readBytes < 0) break
-            digest.update(buffer, 0, readBytes)
-        }
-        def checksum = new BigInteger(1, digest.digest()).toString(16)
-        while (checksum.length() < 64) { checksum = "0" + checksum }
-        if (checksum == expectedChecksum) return
-        else {
-            logger.quiet("Deleting old local file with wrong hash: " + localUrl)
-            file.delete()
-        }
-    }
-
-    def remoteUrl = "https://gh-proxy.org/https://github.com/termux/termux-packages/releases/download/bootstrap-" + version + "/bootstrap-" + arch + ".zip"
-    logger.quiet("Downloading " + remoteUrl + " ...")
-    file.parentFile.mkdirs()
-    def out = new BufferedOutputStream(new FileOutputStream(file))
-    def connection = new URL(remoteUrl).openConnection()
-    connection.setInstanceFollowRedirects(true)
-    def digestStream = new java.security.DigestInputStream(connection.inputStream, digest)
-    out << digestStream
-    out.close()
-
-    def checksum = new BigInteger(1, digest.digest()).toString(16)
-    while (checksum.length() < 64) { checksum = "0" + checksum }
-    if (checksum != expectedChecksum) {
-        file.delete()
-        throw new GradleException("Wrong checksum for " + remoteUrl + ": expected: " + expectedChecksum + ", actual: " + checksum)
-    }
-}
-
-clean {
-    doLast {
-        def tree = fileTree(new File(projectDir, 'src/main/cpp'))
-        tree.include 'bootstrap-*.zip'
-        tree.each { it.delete() }
-    }
-}
-
-task downloadBootstraps() {
-    doLast {
-        def packageVariant = project.ext.packageVariant
-        if (packageVariant == "apt-android-7") {
-            def version = "2026.12.06-r1" + "%2B" + "apt.android-7"
-            downloadBootstrap("aarch64", "ec8a753279a52b2499a60eaf9845aba34c1e079726ebd5eab0ce6287312b94ba", version)
-            downloadBootstrap("arm",     "e471b81e35bb247c050f721d05c1c0dbaafd609132c0480535e229156fbd65d7", version)
-            downloadBootstrap("i686",    "6f12288a365ca0618ef00955e03a03fc9caf5327fc6de0397c5a4bf753ba408a", version)
-            downloadBootstrap("x86_64",  "4a4cb1ac0401148587add11d3eb38e94933c846dea750be9e9459f84b1986e21", version)
-        } else if (packageVariant == "apt-android-5") {
-            def version = "2022.04.28-r6" + "+" + packageVariant
-            downloadBootstrap("aarch64", "913609d439415c828c5640be1b0561467e539cb1c7080662decaaca2fb4820e7", version)
-            downloadBootstrap("arm", "26bfb45304c946170db69108e5eb6e3641aad751406ce106c80df80cad2eccf8", version)
-            downloadBootstrap("i686", "46dcfeb5eef67ba765498db9fe4c50dc4690805139aa0dd141a9d8ee0693cd27", version)
-            downloadBootstrap("x86_64", "615b590679ee8cd885b7fd2ff9473c845e920f9b422f790bb158c63fe42b8481", version)
-        } else {
-            throw new GradleException("Unsupported TERMUX_PACKAGE_VARIANT \"" + packageVariant + "\"")
-        }
-    }
-}
-
-afterEvaluate {
-    android.applicationVariants.all { variant ->
-        variant.javaCompileProvider.get().dependsOn(downloadBootstraps)
-    }
-}
-
-
-
-// ==================== Bergamot 构建链 ====================
-
-// ---------- 路径约定（挂到 project.ext，避免 onlyIf 闭包里解析为 project 属性失败） ----------
-ext {
-    bergamotBuildBin = file("../3rd-party/bergamot-translator/build/app/bergamot")
-    bergamotBuildSha = file("../3rd-party/bergamot-translator/build/app/bergamot.sha256")
-    bergamotAssetBin = file("src/main/assets/bergamot/bin/bergamot")
-    bergamotAssetSha = file("src/main/assets/bergamot/bin/bergamot.sha256")
-}
-
-/**
- * assets 里已有匹配的 bergamot 产物才返回 true。
- * 只捕获预期内的异常（属性缺失 / IO），其余异常照常抛出，避免掩盖真实错误。
- */
-def isBergamotUpToDate() {
-    try {
-        File assetBin = project.ext.bergamotAssetBin as File
-        File assetSha = project.ext.bergamotAssetSha as File
-        if (!assetBin.exists() || !assetSha.exists()) return false
-        if (assetBin.length() <= 0) return false
-        def expected = assetSha.text?.trim()
-        if (!expected) return false
-        def actual = sha256(assetBin)
-        if (actual == null || actual != expected) return false
-        logger.quiet("  ✓ bergamot asset up-to-date (${actual}), skipping build & copy")
-        return true
-    } catch (groovy.lang.MissingPropertyException | java.io.IOException e) {
-        logger.quiet("  ⚠ bergamot cache check failed (${e.message}), will rebuild")
-        return false
-    }
-}
-
-// ---------- 1. 编译二进制 ----------
-task buildBergamot(type: Exec) {
-    group = "bergamot"
-    description = "Build bergamot-translator (skipped if asset already matches)"
-
-    // ★ 闭包内调用，异常已被上面收窄捕获，这里只会收到 true/false
-    onlyIf { !isBergamotUpToDate() }
-
-    def termuxPrefix = System.getenv("PREFIX")
-            ?: "/data/data/com.termux/files/usr"
-    commandLine "$termuxPrefix/bin/bash",
-            "${project.rootDir}/3rd-party/bergamot-translator/termux_build_bergamot.sh"
-
-    outputs.file project.ext.bergamotBuildBin as File
-    outputs.file project.ext.bergamotBuildSha as File
-}
-
-// ---------- 2. 拷贝二进制 + hash 到 assets ----------
-task copyBergamot {
-    group = "bergamot"
-    description = "Copies bergamot binary + sha256 into assets/bergamot/bin/ (no-op if unchanged)"
-    dependsOn buildBergamot
-
-    onlyIf { !isBergamotUpToDate() }
-
-    doLast {
-        File binSrc = project.ext.bergamotBuildBin as File
-        File shaSrc = project.ext.bergamotBuildSha as File
-        File binDest = project.ext.bergamotAssetBin as File
-        File shaDest = project.ext.bergamotAssetSha as File
-
-        def destDir = file("src/main/assets/bergamot/bin")
-        destDir.mkdirs()
-
-        if (!binSrc.exists()) {
-            throw new GradleException("bergamot binary not found: ${binSrc}")
-        }
-
-        if (!binDest.exists() || sha256(binSrc) != sha256(binDest)) {
-            binDest.withOutputStream { os ->
-                binSrc.withInputStream { is ->
-                    def buf = new byte[8192]; int n
-                    while ((n = is.read(buf)) != -1) os.write(buf, 0, n)
-                }
-            }
-            binDest.setExecutable(true, false)
-            println "  ✓ bergamot → assets/bergamot/bin/bergamot (${(binDest.length() / 1024 / 1024).intValue()} MB)"
-        } else {
-            println "  ✓ assets/bergamot/bin/bergamot unchanged, skip copy"
-        }
-
-        if (shaSrc.exists()) {
-            if (!shaDest.exists() || shaSrc.text?.trim() != shaDest.text?.trim()) {
-                shaDest.text = shaSrc.text
-                println "  ✓ bergamot.sha256 copied"
-            } else {
-                println "  ✓ bergamot.sha256 unchanged, skip copy"
-            }
-        } else {
-            def fresh = sha256(binDest)
-            if (!shaDest.exists() || shaDest.text?.trim() != fresh) {
-                println "  ⚠ sha256 not found in build dir, computing locally..."
-                shaDest.text = fresh
-                println "  ✓ bergamot.sha256 computed locally"
-            } else {
-                println "  ✓ bergamot.sha256 unchanged, skip copy"
-            }
-        }
-    }
-}
-
-// ---------- 3. 下载模型（原样保留） ----------
-task downloadBergamotModels {
-    description = "Downloads, verifies, gunzips bergamot models into assets/bergamot/models/"
-    group = "bergamot"
-
-    doLast {
-        def modelsRoot = file("src/main/assets/bergamot/models")
-        modelsRoot.mkdirs()
-
-        def cacheDir = file("${buildDir}/bergamot_models_cache")
-        cacheDir.mkdirs()
-        def jsonFile = new File(cacheDir, "models.json")
-        def lockFile = new File(cacheDir, "models.lock")
-
-        if (!jsonFile.exists() || jsonFile.length() < 100) {
-            println "  ↓ downloading models.json ..."
-            new URL("https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/db/models.json")
-                .withInputStream { is ->
-                    jsonFile.withOutputStream { os ->
-                        def buf = new byte[8192]; int n
-                        while ((n = is.read(buf)) != -1) os.write(buf, 0, n)
-                    }
-                }
-            println "  ✓ models.json (${(jsonFile.length() / 1024).intValue()} KB)"
-        } else {
-            println "  ✓ models.json (cached)"
-        }
-
-        def root = new groovy.json.JsonSlurper().parseText(jsonFile.text)
-        def baseUrl = root.baseUrl?.toString()?.replaceAll('/$', '')
-        def models = root.models
-        if (baseUrl == null || models == null) {
-            throw new GradleException("Invalid registry: missing baseUrl or models")
-        }
-
-        def oldLock = lockFile.exists() ? new groovy.json.JsonSlurper().parseText(lockFile.text) : [:]
-        def targets = ["en-zh": "enzh", "zh-en": "zhen"]
-        def newLock = [:]
-
-        targets.each { registryKey, localDir ->
-            def entries = models.get(registryKey)
-            if (!(entries instanceof List) || entries.isEmpty()) {
-                println "  ⚠ '${registryKey}' not found, skipping"
-                return
-            }
-
-            def selected = entries.find {
-                it.architecture?.contains("memory") && it.releaseStatus?.toString()?.contains("Release")
-            } ?: entries.find {
-                it.architecture == "base" && it.releaseStatus?.toString()?.contains("Release")
-            } ?: entries[0]
-
-            println "  📌 ${registryKey}: using '${selected.architecture}' (status: ${selected.releaseStatus ?: 'none'})"
-
-            def files = selected.files
-            if (!(files instanceof Map)) return
-
-            def pairDir = new File(modelsRoot, localDir)
-            pairDir.mkdirs()
-            newLock[localDir] = [:]
-
-            files.each { fileType, fileInfo ->
-                def path = fileInfo?.path?.toString()
-                if (path == null || path.isEmpty()) return
-
-                def gzFilename = path.replaceAll('.*/', '')
-                def rawFilename = gzFilename.replaceAll(/\.gz$/, '')
-                def fullUrl = "${baseUrl}/${path}"
-                def expectedHash = fileInfo?.uncompressedHash?.toString()
-
-                def target = new File(pairDir, rawFilename)
-                def gzTarget = new File(pairDir, gzFilename)
-                def oldHash = oldLock.get(localDir)?.get(rawFilename)
-
-                if (target.exists() && target.length() > 0 && oldHash == expectedHash) {
-                    println "  ✓ ${localDir}/${rawFilename} (exists, skip)"
-                    newLock[localDir][rawFilename] = expectedHash
-                    return
-                }
-
-                if (target.exists()) target.delete()
-                if (gzTarget.exists()) gzTarget.delete()
-
-                println "  ↓ ${localDir}/${gzFilename} ..."
-                def success = false
-                for (int attempt = 0; attempt < 3 && !success; attempt++) {
-                    try {
-                        def conn = new URL(fullUrl).openConnection()
-                        conn.setConnectTimeout(15000)
-                        conn.setReadTimeout(60000)
-                        conn.connect()
-                        def code = conn.getResponseCode()
-                        if (code != 200) throw new IOException("HTTP ${code}")
-
-                        def os = new FileOutputStream(gzTarget)
-                        def is = conn.getInputStream()
-                        def buf = new byte[8192]; int n
-                        while ((n = is.read(buf)) != -1) os.write(buf, 0, n)
-                        is.close(); os.close()
-
-                        if (!verifyGzip(gzTarget)) {
-                            gzTarget.delete()
-                            throw new IOException("gzip corrupted")
-                        }
-                        if (expectedHash != null && !verifyUncompressedHash(gzTarget, expectedHash)) {
-                            gzTarget.delete()
-                            throw new IOException("SHA256 mismatch")
-                        }
-                        success = true
-                        println "  ✓ ${localDir}/${gzFilename} downloaded"
-                    } catch (Exception e) {
-                        println "  ✗ attempt ${attempt+1}/3: ${e.message}"
-                        if (attempt == 2) throw new GradleException("Failed: ${gzFilename}", e)
-                        Thread.sleep(3000)
-                    }
-                }
-
-                println "  ↳ gunzip → ${rawFilename}"
-                new FileOutputStream(target).withStream { fos ->
-                    new java.util.zip.GZIPInputStream(new FileInputStream(gzTarget)).withStream { gis ->
-                        def buf = new byte[8192]; int n
-                        while ((n = gis.read(buf)) != -1) fos.write(buf, 0, n)
-                    }
-                }
-                if (expectedHash != null) {
-                    def actual = sha256(target)
-                    if (actual != expectedHash) {
-                        target.delete(); gzTarget.delete()
-                        throw new GradleException("Hash mismatch after gunzip: ${rawFilename}")
-                    }
-                }
-                gzTarget.delete()
-                newLock[localDir][rawFilename] = expectedHash
-                println "  ✓ ${localDir}/${rawFilename} (${(target.length() / 1024 / 1024).intValue()} MB)"
-            }
-
-            def yml = ""
-            if (localDir == "enzh") {
-                yml = """models:
-  - model.enzh.intgemm.alphas.bin
-vocabs:
-  - srcvocab.enzh.spm
-  - trgvocab.enzh.spm
-shortlist:
-  - lex.50.50.enzh.s2t.bin
-  - 50
-  - 50
-beam-size: 1
-normalize: 1.0
-word-penalty: 0
-max-length-break: 128
-mini-batch-words: 1024
-max-length-factor: 2.0
-skip-cost: true
-cpu-threads: 4
-gemm-precision: int8shiftAlphaAll
-workspace: 128
-quiet: true
-quiet-translation: true
-"""
-            } else {
-                yml = """models:
-  - model.zhen.intgemm.alphas.bin
-vocabs:
-  - vocab.zhen.spm
-  - vocab.zhen.spm
-shortlist:
-  - lex.50.50.zhen.s2t.bin
-  - 50
-  - 50
-beam-size: 1
-normalize: 1.0
-word-penalty: 0
-max-length-break: 128
-mini-batch-words: 1024
-max-length-factor: 2.0
-skip-cost: true
-cpu-threads: 4
-gemm-precision: int8shiftAlphaAll
-workspace: 128
-quiet: true
-quiet-translation: true
-"""
-            }
-            new File(pairDir, "${localDir}.yml").text = yml
-            println "  ✓ ${localDir}/${localDir}.yml generated"
-        }
-
-        lockFile.text = groovy.json.JsonOutput.prettyPrint(
-            groovy.json.JsonOutput.toJson(newLock)
-        )
-        println "✓ models.lock updated"
-        println "✓ Done. Models ready in assets/bergamot/models/"
-    }
-}
-
-// ---------- 4. 工具函数（原样保留） ----------
-def verifyGzip(File f) {
-    if (f.length() < 18) return false
-    try {
-        def fis = new FileInputStream(f)
-        def gis = new java.util.zip.GZIPInputStream(fis)
-        def buf = new byte[8192]
-        while (gis.read(buf) != -1) {}
-        gis.close(); fis.close()
-        return true
-    } catch (Exception e) { return false }
-}
-
-def verifyUncompressedHash(File gzFile, String expectedHash) {
-    if (expectedHash == null || expectedHash.isEmpty()) return true
-    try {
-        def digest = java.security.MessageDigest.getInstance("SHA-256")
-        def fis = new FileInputStream(gzFile)
-        def gis = new java.util.zip.GZIPInputStream(fis)
-        def buf = new byte[8192]; int n
-        while ((n = gis.read(buf)) != -1) digest.update(buf, 0, n)
-        gis.close(); fis.close()
-        def actual = digest.digest().collect { String.format("%02x", it) }.join("")
-        return actual.equals(expectedHash)
-    } catch (Exception e) { return false }
-}
-
-def sha256(File f) {
-    def d = java.security.MessageDigest.getInstance("SHA-256")
-    f.withInputStream { is ->
-        def buf = new byte[8192]; int n
-        while ((n = is.read(buf)) != -1) d.update(buf, 0, n)
-    }
-    return d.digest().collect { String.format("%02x", it) }.join("")
-}
-
-// ---------- 5. 依赖链（原样保留） ----------
-afterEvaluate {
-    android.applicationVariants.all { variant ->
-        def mergeTask = tasks.findByName("merge${variant.name.capitalize()}Assets")
-        if (mergeTask != null) {
-            mergeTask.dependsOn copyBergamot
-            mergeTask.dependsOn downloadBergamotModels
-        }
-    }
-}
-
-// ---------- 6. 清理 ----------
-task cleanBergamot(type: Delete) {
-    group = "bergamot"
-    description = "Removes all bergamot assets (bin + models), build outputs and cache"
-    delete file("src/main/assets/bergamot")
-    delete file("${buildDir}/bergamot_models_cache")
-    // 整个 bergamot-translator 的构建输出目录，可安全重建
-    delete file("../3rd-party/bergamot-translator/build")
-    doLast { println "✓ bergamot assets + build outputs + cache cleared" }
-}
-
-// Termux / Android aarch64 环境下 Conscrypt(BoringSSL) .so 加载会抛 UnsatisfiedLinkError，
-// 关掉后加密走 JDK 实现；主题/UI 单测不受影响。非 Termux 环境可移除。
 tasks.withType(Test).configureEach {
     systemProperty 'robolectric.conscryptMode', 'OFF'
 }
