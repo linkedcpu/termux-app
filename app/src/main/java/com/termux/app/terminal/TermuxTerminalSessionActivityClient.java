@@ -94,9 +94,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     @Override
     public void onTitleChanged(@NonNull TerminalSession updatedSession) {
         if (mActivity == null || !mActivity.isVisible()) return;
-        if (updatedSession != mActivity.getCurrentSession()) {
-            mActivity.showToast(toToastTitle(updatedSession), true);
-        }
+
         termuxSessionListNotifyUpdated();
         ui(() -> mActivity.renderTabBar());
     }
@@ -363,20 +361,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     /**
      * ★ 把当前 session 对应的标签滚到可视区并居中。
-     *
-     * 全程只用 android.view.View / ViewGroup，不引用 HorizontalScrollView 类型；
-     * 滚动通过反射调用 HorizontalScrollView#smoothScrollTo(int,int) 完成，
-     * 规避构建环境里 `cannot find symbol: HorizontalScrollView` 的误报。
-     * 反射失败时静默降级为“仅刷新高亮”，不崩溃。
-     *
-     * ★ lambda 内不修改任何外层局部变量（effectively final），避免 javac 报错。
      */
     public void checkAndScrollToSession(@Nullable TerminalSession session) {
         if (mActivity == null || mActivity.isDestroyed()) return;
         TermuxService service = mActivity.getTermuxService();
         if (service == null || session == null) return;
 
-        // ★ 外层只读一次，effectively final
         final int initialIdx = service.getIndexOfSession(session);
         if (initialIdx < 0) return;
 
@@ -390,7 +380,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             int childCount = container.getChildCount();
             if (childCount <= 0) return;
 
-            // ★ 新的局部变量，只在 lambda 内生效，合法赋值
             int childIdx = initialIdx;
             if (childIdx >= childCount) childIdx = childCount - 1;
 
@@ -418,7 +407,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             if (!hsv.isInstance(scroll)) return;
             hsv.getMethod("smoothScrollTo", int.class, int.class).invoke(scroll, x, y);
         } catch (Throwable ignored) {
-            // 环境不支持反射调用时，至少不影响其他流程
         }
     }
 
