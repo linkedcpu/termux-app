@@ -1,14 +1,16 @@
 plugins {
     id "com.android.application"
-    id "org.jetbrains.kotlin.android"
-    id "org.jetbrains.kotlin.plugin.compose"
 }
+
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 apply from: 'gradle/bootstrap.gradle'
 apply from: 'gradle/bergamot.gradle'
 
 ext {
     packageVariant = System.getenv("TERMUX_PACKAGE_VARIANT") ?: "apt-android-7"
+    // 1 = 只编 arm64-v8a（日常开发，快），0 = 全量包
+    buildOnlyArm64 = "1"
 }
 
 android {
@@ -19,7 +21,7 @@ android {
     def appVersionName = System.getenv("TERMUX_APP_VERSION_NAME") ?: ""
     def apkVersionTag = System.getenv("TERMUX_APK_VERSION_TAG") ?: ""
     def splitAPKsForDebugBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS") ?: "1"
-    def splitAPKsForReleaseBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS") ?: "0"
+    def splitAPKsForReleaseBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS") ?: "1"
 
     defaultConfig {
         minSdkVersion project.properties.minSdkVersion.toInteger()
@@ -30,30 +32,46 @@ android {
         if (appVersionName) versionName = appVersionName
         validateVersionName(versionName)
 
-        buildConfigField "String", "TERMUX_PACKAGE_VARIANT", "\"" + project.ext.packageVariant + "\""
+        buildConfigField "String", "TERMUX_PACKAGE_VARIANT", "\"${project.ext.packageVariant}\""
 
-        manifestPlaceholders.TERMUX_PACKAGE_NAME = "com.termux"
-        manifestPlaceholders.TERMUX_APP_NAME = "Termux"
-        manifestPlaceholders.TERMUX_API_APP_NAME = "Termux:API"
-        manifestPlaceholders.TERMUX_BOOT_APP_NAME = "Termux:Boot"
-        manifestPlaceholders.TERMUX_FLOAT_APP_NAME = "Termux:Float"
-        manifestPlaceholders.TERMUX_STYLING_APP_NAME = "Termux:Styling"
-        manifestPlaceholders.TERMUX_TASKER_APP_NAME = "Termux:Tasker"
-        manifestPlaceholders.TERMUX_WIDGET_APP_NAME = "Termux:Widget"
+        manifestPlaceholders = [
+            TERMUX_PACKAGE_NAME: "com.termux",
+            TERMUX_APP_NAME: "Termux",
+            TERMUX_API_APP_NAME: "Termux:API",
+            TERMUX_BOOT_APP_NAME: "Termux:Boot",
+            TERMUX_FLOAT_APP_NAME: "Termux:Float",
+            TERMUX_STYLING_APP_NAME: "Termux:Styling",
+            TERMUX_TASKER_APP_NAME: "Termux:Tasker",
+            TERMUX_WIDGET_APP_NAME: "Termux:Widget",
+            // ✅ 默认图标（release 用）
+            appIcon: "@mipmap/ic_launcher"
+        ]
 
         externalNativeBuild {
             ndkBuild {
-                cFlags "-std=c11", "-Wall", "-Wextra", "-Werror", "-Os", "-fno-stack-protector", "-Wl,--gc-sections"
+                cFlags "-std=c11", "-Wall", "-Wextra", "-O2", "-fno-stack-protector"
             }
         }
 
         splits {
             abi {
-                enable ((gradle.startParameter.taskNames.any { it.contains("Debug") } && splitAPKsForDebugBuilds == "1") ||
-                    (gradle.startParameter.taskNames.any { it.contains("Release") } && splitAPKsForReleaseBuilds == "1"))
+                def taskNames = gradle.startParameter.taskNames*.toLowerCase()
+                def isDebug = taskNames.any { it.contains("debug") }
+                def isRelease = taskNames.any { it.contains("release") }
+                def onlyArm64 = project.hasProperty("onlyArm64") ? project.property("onlyArm64") : project.ext.buildOnlyArm64
+
+                enable(
+                    (isDebug && splitAPKsForDebugBuilds == "1") ||
+                    (isRelease && splitAPKsForReleaseBuilds == "1")
+                )
+
                 reset()
-                include 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
-                universalApk true
+                if (onlyArm64 == "1") {
+                    include 'arm64-v8a'
+                } else {
+                    include 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
+                }
+                universalApk (onlyArm64 != "1")
             }
         }
     }
@@ -71,11 +89,15 @@ android {
         release {
             minifyEnabled true
             shrinkResources false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.debug
+            // ✅ release 用正常图标
+            manifestPlaceholders.appIcon = "@mipmap/ic_launcher"
         }
         debug {
             signingConfig signingConfigs.debug
+            // ✅ debug 用苹果虫图标
+            manifestPlaceholders.appIcon = "@mipmap/ic_launcher_debug"
         }
     }
 
@@ -83,10 +105,6 @@ android {
         coreLibraryDesugaringEnabled true
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
-    }
-
-    kotlinOptions {
-        jvmTarget = '21'
     }
 
     buildFeatures {
@@ -101,7 +119,7 @@ android {
     }
 
     lint {
-        disable 'ProtectedPermissions'
+        disable += 'ProtectedPermissions'
     }
 
     testOptions {
@@ -115,15 +133,66 @@ android {
             useLegacyPackaging true
         }
     }
+}
 
-    applicationVariants.all { variant ->
-        variant.outputs.all { output ->
-            if (variant.buildType.name == "debug") {
-                def abi = output.getFilter(com.android.build.OutputFile.ABI)
-                outputFileName = new File("termux-app_" + (apkVersionTag ? apkVersionTag : project.ext.packageVariant + "-" + "debug") + "_" + (abi ? abi : "universal") + ".apk")
-            } else if (variant.buildType.name == "release") {
-                def abi = output.getFilter(com.android.build.OutputFile.ABI)
-                outputFileName = new File("termux-app_" + (apkVersionTag ? apkVersionTag : project.ext.packageVariant + "-" + "release") + "_" + (abi ? abi : "universal") + ".apk")
+// ✅ kotlinOptions 放在 android {} 外面
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+    kotlinOptions {
+        jvmTarget = "21"
+    }
+}
+
+// ✅ 强制统一 Guava 版本
+configurations.all {
+    resolutionStrategy {
+        force 'com.google.guava:guava:32.1.3-android'
+        force 'com.google.guava:failureaccess:1.0.3'
+    }
+}
+
+// ✅ APK 重命名：termux-0.118.0-arm64-debug.apk 风格
+tasks.configureEach { task ->
+    if (task.name == "assembleDebug") {
+        task.doLast {
+            def apkDir = file("${layout.buildDirectory.get()}/outputs/apk/debug")
+            def version = android.defaultConfig.versionName
+            if (apkDir.exists()) {
+                fileTree(apkDir).filter { it.name.endsWith('.apk') }.each { apk ->
+                    def abi = "universal"
+                    if (apk.name.contains("arm64-v8a")) abi = "arm64"
+                    else if (apk.name.contains("armeabi-v7a")) abi = "armv7"
+                    else if (apk.name.contains("x86_64")) abi = "x64"
+                    else if (apk.name.contains("x86")) abi = "x86"
+
+                    def newName = "termux-${version}-${abi}-debug.apk"
+                    def dest = new File(apk.parent, newName)
+                    if (apk.name != newName) {
+                        apk.renameTo(dest)
+                        println "  ✓ ${apk.name} → ${newName}"
+                    }
+                }
+            }
+        }
+    }
+    if (task.name == "assembleRelease") {
+        task.doLast {
+            def apkDir = file("${layout.buildDirectory.get()}/outputs/apk/release")
+            def version = android.defaultConfig.versionName
+            if (apkDir.exists()) {
+                fileTree(apkDir).filter { it.name.endsWith('.apk') }.each { apk ->
+                    def abi = "universal"
+                    if (apk.name.contains("arm64-v8a")) abi = "arm64"
+                    else if (apk.name.contains("armeabi-v7a")) abi = "armv7"
+                    else if (apk.name.contains("x86_64")) abi = "x64"
+                    else if (apk.name.contains("x86")) abi = "x86"
+
+                    def newName = "termux-${version}-${abi}-release.apk"
+                    def dest = new File(apk.parent, newName)
+                    if (apk.name != newName) {
+                        apk.renameTo(dest)
+                        println "  ✓ ${apk.name} → ${newName}"
+                    }
+                }
             }
         }
     }
@@ -136,39 +205,40 @@ dependencies {
     implementation "androidx.preference:preference:1.2.1"
     implementation "androidx.viewpager:viewpager:1.0.0"
     implementation "com.google.android.material:material:1.12.0"
-    implementation "com.google.guava:guava:24.1-jre"
+    implementation "com.google.guava:guava:32.1.3-android"
     implementation "io.noties.markwon:core:$markwonVersion"
     implementation "io.noties.markwon:ext-strikethrough:$markwonVersion"
     implementation "io.noties.markwon:linkify:$markwonVersion"
     implementation "io.noties.markwon:recycler:$markwonVersion"
-    implementation 'com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava'
     implementation project(":terminal-view")
     implementation project(":termux-shared")
 
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.robolectric:robolectric:4.18.1"
-    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"
+    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.5"
 
-    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"
-    implementation platform('androidx.compose:compose-bom:2024.09.00')
+    // Compose
+    implementation platform('androidx.compose:compose-bom:2026.12.00')
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.ui:ui-graphics'
     implementation 'androidx.compose.ui:ui-tooling-preview'
     implementation 'androidx.compose.material3:material3'
-    implementation 'androidx.activity:activity-compose:1.9.2'
-    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.6'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.11.1'
     debugImplementation 'androidx.compose.ui:ui-tooling'
 }
 
 task versionName {
     doLast {
-        print android.defaultConfig.versionName
+        println android.defaultConfig.versionName
     }
 }
 
 def validateVersionName(String versionName) {
-    if (!java.util.regex.Pattern.matches("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?\$", versionName))
-        throw new GradleException("The versionName '"  + versionName + "' is not a valid semantic version.")
+    if (!java.util.regex.Pattern.matches(
+        "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?\$",
+        versionName))
+        throw new GradleException("The versionName '${versionName}' is not a valid semantic version.")
 }
 
 tasks.withType(Test).configureEach {

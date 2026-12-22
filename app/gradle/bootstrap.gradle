@@ -140,8 +140,7 @@ task downloadBootstraps() {
     }
 }
 
-afterEvaluate {
-    android.applicationVariants.all { variant ->
-        variant.javaCompileProvider.get().dependsOn(downloadBootstraps)
-    }
+// ✅ AGP 9.0 兼容：用 tasks.withType 替代已移除的 android.applicationVariants
+tasks.withType(JavaCompile).configureEach { javaCompileTask ->
+    javaCompileTask.dependsOn(downloadBootstraps)
 }

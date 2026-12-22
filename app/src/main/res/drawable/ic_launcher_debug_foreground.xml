@@ -1,0 +1,43 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 黑底圆角方 -->
+    <path android:fillColor="#000000"
+        android:pathData="M24,18 L84,18 C91.7,18 98,24.3 98,32 L98,76 C98,83.7 91.7,90 84,90 L24,90 C16.3,90 10,83.7 10,76 L10,32 C10,24.3 16.3,18 24,18 Z"/>
+
+    <!-- 炸弹/苹果白色粗轮廓（带锯齿咬口） -->
+    <path android:strokeWidth="2.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#000000"
+        android:pathData="M54,32 C36,32 28,44 28,60 C28,76 38,84 54,84 C58,84 62,83 66,81 C70,79 74,75 76,70 L72,68 L76,64 L72,62 L76,58 L72,56 L75,52 C72,46 66,40 58,38 C56,37 54,36 52,36"/>
+
+    <!-- 顶部引信/结（保留绳结记忆点） -->
+    <path android:strokeWidth="2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:fillColor="#000000"
+        android:pathData="M52,36 C48,30 44,26 46,22 C48,18 54,20 54,24 C54,28 52,32 52,36"/>
+
+    <!-- 绿色 †/+ 符号（极简终端感，定稿视觉） -->
+    <path android:fillColor="#00FF41"
+        android:pathData="M51,50 L51,58 L49,58 L49,60 L51,60 L51,62 L53,62 L53,60 L55,60 L55,58 L53,58 L53,50 Z"/>
+    <path android:fillColor="#00FF41"
+        android:pathData="M49,48 L55,48 L55,50 L49,50 Z"/>
+
+    <!-- 橙色小虫（咬口处，微缩彩蛋） -->
+    <path android:strokeWidth="1.8"
+        android:strokeColor="#FF6B00"
+        android:strokeLineCap="round"
+        android:fillColor="#000000"
+        android:pathData="M78,62 C82,60 84,56 82,52 C80,48 76,48 74,51"/>
+    <path android:fillColor="#FF6B00"
+        android:pathData="M79,53 C79,53 79.5,53 79.5,53.5 C79.5,54 79,54 79,53.5 Z"/>
+    <path android:fillColor="#FF6B00"
+        android:pathData="M81,54 C81,54 81.5,54 81.5,54.5 C81.5,55 81,55 81,54.5 Z"/>
+
+</vector>

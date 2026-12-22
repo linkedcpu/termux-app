@@ -1,12 +1,12 @@
 buildscript {
     repositories {
-        mavenCentral()
         google()
+        mavenCentral()
     }
     dependencies {
-        classpath "com.android.tools.build:gradle:8.13.2"
-        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21"
-        classpath "org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.0.21"
+        classpath "com.android.tools.build:gradle:9.1.0"
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0"
+        classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.5.0"
     }
 }
 
@@ -18,10 +18,11 @@ allprojects {
     }
     afterEvaluate { p ->
         if (p.hasProperty('android')) {
-            p.android.buildToolsVersion = "35.0.1" // 换成你已装的
+            p.android.buildToolsVersion = "36.1.0"
         }
     }
 }
+
 
 // =============================================================
 //  翻译对齐检查 —— 追加在文件末尾，别放进 allprojects

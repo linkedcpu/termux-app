@@ -306,12 +306,10 @@ task cleanBergamot(type: Delete) {
     delete file("../3rd-party/bergamot-translator/build")
 }
 
-afterEvaluate {
-    android.applicationVariants.all { variant ->
-        def mergeTask = tasks.findByName("merge${variant.name.capitalize()}Assets")
-        if (mergeTask != null) {
-            mergeTask.dependsOn copyBergamot
-            mergeTask.dependsOn downloadBergamotModels
-        }
+// ✅ AGP 9.0 兼容：让所有 merge*Assets 任务依赖 bergamot 任务
+tasks.configureEach { task ->
+    if (task.name.startsWith("merge") && task.name.endsWith("Assets")) {
+        task.dependsOn copyBergamot
+        task.dependsOn downloadBergamotModels
     }
 }
