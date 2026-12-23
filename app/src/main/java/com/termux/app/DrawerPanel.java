@@ -315,10 +315,17 @@ page.addView(makeText("收藏夹加载失败：\n" + t.getMessage(), 13, false))
 }
 // ==================== 页面：关于 ====================
 private void showAboutPage() {
-renderPage(page -> {
-page.addView(makeText("关于 Termux", 16, true));
-page.addView(makeText("终端 · Session 标签栏 · 收藏夹\n\n定制构建", 13, false));
-});
+    // 用桥接函数创建 ComposeView
+    androidx.compose.ui.platform.ComposeView composeView =
+        DrawerAboutComposeKt.createAboutComposeView(mActivity, () -> {
+            Toast.makeText(mActivity, "Compose 按钮点击了啊啊啊！", Toast.LENGTH_SHORT).show();
+        });
+
+    composeView.setLayoutParams(new FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT));
+
+    renderView(composeView);
 }
 // ==================== Tab 选中态 ====================
 private void selectTab(@NonNull View tab) {
