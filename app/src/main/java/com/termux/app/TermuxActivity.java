@@ -29,7 +29,7 @@ import com.termux.app.activities.HelpActivity;
 import com.termux.app.activities.SettingsActivity;
 import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.DrawerPanel;
-import com.termux.app.SnippetManager;
+import com.termux.app.SnippetManagerCompose;
 import com.termux.app.terminal.SessionTabBarCompose;
 import com.termux.app.terminal.TerminalContextMenu;
 import com.termux.app.terminal.TermuxActivityRootView;
@@ -90,7 +90,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     /** ★ Compose 版 SessionTabBar */
     private SessionTabBarCompose mComposeTabBar;
-    private SnippetManager mSnippetMgr;
+    /** ★ Compose 版收藏夹 */
+    private SnippetManagerCompose mSnippetMgr;
     private DrawerPanel mDrawerPanel;
     private TerminalContextMenu mContextMenu;
 
@@ -146,8 +147,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         setTermuxTerminalViewAndClients();
 
-        mSnippetMgr = new SnippetManager(this);
-        mSnippetMgr.setTabMode(true);
+        // ★ 初始化 Compose 版收藏夹
+        mSnippetMgr = new SnippetManagerCompose(this);
+
 
         setTerminalToolbarView(savedInstanceState);
         installDrawerPanel();
@@ -308,7 +310,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         removeTermuxActivityRootViewGlobalLayoutListener();
         unregisterTermuxActivityBroadcastReceiver();
         getDrawer().closeDrawers();
-        if (mSnippetMgr != null) mSnippetMgr.save();
+        // ★ SnippetManagerCompose 内部自动持久化，无需外部 save()
     }
 
     @Override
@@ -445,7 +447,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     private void applyThemeToUi() {
         if (mDrawerPanel != null) mDrawerPanel.reloadTheme();
-        if (mSnippetMgr != null) mSnippetMgr.reloadTheme();
+        // ★ SnippetManagerCompose 暂不接主题，无 reloadTheme()
         if (mComposeTabBar != null) mComposeTabBar.reloadTheme();
         applyThemeToExtraKeys();
         syncDrawerButtonHighlights();

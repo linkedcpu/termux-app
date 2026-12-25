@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.compose.ui.platform.ComposeView
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
 import com.termux.R
@@ -27,7 +28,7 @@ import com.termux.shared.logger.Logger
 
 class DrawerPanel(
     private val mActivity: TermuxActivity,
-    private val mSnippet: SnippetManager?
+    private val mSnippetCompose: SnippetManagerCompose?  // ★ 替换原来的 SnippetManager?
 ) {
     companion object {
         private const val TAB_ICON_SIZE_DP = 18
@@ -43,7 +44,6 @@ class DrawerPanel(
 
         private const val LOG_TAG = "DrawerPanel"
 
-        // ✅ 不再用 const val 存 R.drawable，避免编译期内联为 0
         private val ICON_THEME: Int get() = R.drawable.ic_drawer_theme
         private val ICON_MORE: Int get() = R.drawable.ic_drawer_more
         private val ICON_SNIPPET: Int get() = R.drawable.ic_drawer_snippet
@@ -67,7 +67,6 @@ class DrawerPanel(
     private var mOnTabChanged: Runnable? = null
 
     init {
-        mSnippet?.setTabMode(true)
 
         mTheme = ThemeStore.get(mActivity)
         mColorText = mTheme.textPrimary()
@@ -124,7 +123,8 @@ class DrawerPanel(
         if (mCurrentTabKey != null) openTab(mCurrentTabKey!!)
         else if (mTabContainer.childCount > 0) mTabContainer.getChildAt(0).performClick()
 
-        mSnippet?.reloadTheme()
+        // ★ Compose 版：触发重组即可
+     //   mSnippetCompose?.reloadTheme()
     }
 
     fun openTab(key: String) {
@@ -266,19 +266,21 @@ class DrawerPanel(
         renderPage { mThemePage.render(it) }
     }
 
+    // ==================== ★ 收藏夹（Compose 版） ====================
+
     private fun showSnippetPage() {
         try {
-            val snippet = mSnippet ?: throw IllegalStateException("SnippetManager 未注入")
-            val panel = snippet.buildPanel()
-            (panel.parent as? ViewGroup)?.removeView(panel)
-            panel.visibility = View.VISIBLE
+            val snippet = mSnippetCompose ?: throw IllegalStateException("SnippetManagerCompose 未注入")
+            snippet.expand()
             mSnippetTabActive = true
-            val host = LinearLayout(mActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                addView(panel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            }
-            renderView(host)
+
+            // ★ 跟 showAboutPage() 完全同模式
+            val composeView = createSnippetComposeView(snippet)
+            composeView.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            renderView(composeView)
         } catch (t: Throwable) {
             Logger.logWarn(LOG_TAG, "收藏夹加载失败: ${t.message}")
             mSnippetTabActive = false
@@ -288,6 +290,16 @@ class DrawerPanel(
             }
         }
     }
+
+    private fun createSnippetComposeView(snippet: SnippetManagerCompose): View {
+        return ComposeView(mActivity).apply {
+            setContent {
+                snippet.Panel()
+            }
+        }
+    }
+
+    // ==================== 关于（已有） ====================
 
     private fun showAboutPage() {
         val composeView = createAboutComposeView(mActivity) {
