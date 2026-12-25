@@ -13,11 +13,9 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.view.Gravity;
-import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -31,7 +29,8 @@ import com.termux.app.activities.HelpActivity;
 import com.termux.app.activities.SettingsActivity;
 import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.DrawerPanel;
-import com.termux.app.terminal.SessionTabBar;
+import com.termux.app.SnippetManager;
+import com.termux.app.terminal.SessionTabBarCompose;
 import com.termux.app.terminal.TerminalContextMenu;
 import com.termux.app.terminal.TermuxActivityRootView;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
@@ -63,11 +62,8 @@ import com.termux.view.TerminalView;
  * Termux 主界面
  *
  * <p>★ 左抽屉 = 独立 DrawerPanel（菜单 + 收藏夹 + 更多）
- * <p>★ 底部   = SessionTabBar（标签 / ＋ / ☆ / ≡）
+ * <p>★ 底部   = SessionTabBarCompose（标签 / ＋ / ☆ / ≡）
  * <p>★ 长按   = 打开抽屉「设置」页（TerminalContextMenu 只提供数据，不再弹系统菜单）
- *
- * <p>☆ / ≡ 为「导航专用」按钮：点击永远打开抽屉并跳到对应页；抽屉已开则直接跨 Tab 切换，
- * 永不负责关闭。关闭交由抽屉原生方式（侧滑 / 点遮罩 / 返回键）。
  */
 public final class TermuxActivity extends AppCompatActivity implements ServiceConnection {
 
@@ -92,13 +88,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private int mNavBarHeight;
     private float mTerminalToolbarDefaultHeight;
 
-    private SessionTabBar mSessionTabBar;
+    /** ★ Compose 版 SessionTabBar */
+    private SessionTabBarCompose mComposeTabBar;
     private SnippetManager mSnippetMgr;
     private DrawerPanel mDrawerPanel;
     private TerminalContextMenu mContextMenu;
 
     private static final String TAB_SNIPPET = "snippet";
-    /** ★ 供 TextSelectionCursorController 的「更多…」引用 */
     public static final String TAB_MORE = "more";
 
     private static final String ARG_TERMINAL_TOOLBAR_TEXT_INPUT = "terminal_toolbar_text_input";
@@ -157,14 +153,22 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         installDrawerPanel();
         setupDrawerListener();
 
-        mSessionTabBar =
-                new SessionTabBar(
-                        this,
-                        mTerminalView,
-                        findViewById(R.id.tab_bar_root),
-                        (LinearLayout) findViewById(R.id.tab_container),
-                        (LinearLayout) findViewById(R.id.action_group));
-        mSessionTabBar.init();
+        // ★★★ Compose 版 SessionTabBar 初始化 ★★★
+        mComposeTabBar = new SessionTabBarCompose(this, findViewById(R.id.tab_bar_root));
+        mComposeTabBar.init();
+        View composeView = mComposeTabBar.createComposeView(this);
+
+        View tabContainer = findViewById(R.id.tab_container);
+        if (tabContainer != null) {
+            ViewGroup parent = (ViewGroup) tabContainer.getParent();
+            int index = parent.indexOfChild(tabContainer);
+            parent.removeView(tabContainer);
+            ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+            );
+            parent.addView(composeView, index, lp);
+        }
 
         mContextMenu =
                 new TerminalContextMenu(
@@ -184,12 +188,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         new TerminalContextMenu.TabBarHandle() {
                             @Override
                             public boolean isVisible() {
-                                return mSessionTabBar != null && mSessionTabBar.isVisibleNow();
+                                return mComposeTabBar != null && mComposeTabBar.isVisibleNow();
                             }
 
                             @Override
                             public void toggle() {
-                                if (mSessionTabBar != null) mSessionTabBar.toggle();
+                                if (mComposeTabBar != null) mComposeTabBar.toggle();
                             }
                         },
                         new TerminalContextMenu.SessionHandle() {
@@ -232,7 +236,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         },
                         this::getCurrentSession);
 
-        // ★ 修复：不再注册系统 ContextMenu，长按改由 setupTerminalLongPress() 处理
         setupTerminalLongPress();
 
         FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
@@ -258,7 +261,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
 
         TermuxUtils.sendTermuxOpenedBroadcast(this);
-        mSessionTabBar.render();
+        if (mComposeTabBar != null) mComposeTabBar.render();
     }
 
     @Override
@@ -285,9 +288,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalViewClient != null) mTermuxTerminalViewClient.onResume();
         TermuxCrashUtils.notifyAppCrashFromCrashLogFile(this, LOG_TAG);
         mIsOnResumeAfterOnCreate = false;
-        if (mSessionTabBar != null) {
-            if (shouldShowSessionTabBar()) mSessionTabBar.ensureVisible();
-            mSessionTabBar.render();
+        if (mComposeTabBar != null) {
+            if (shouldShowSessionTabBar()) mComposeTabBar.ensureVisible();
+            mComposeTabBar.render();
         }
         syncDrawerButtonHighlights();
     }
@@ -298,7 +301,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         Logger.logDebug(LOG_TAG, "onStop");
         if (mIsInvalidState) return;
         mIsVisible = false;
-        if (mSessionTabBar != null) mSessionTabBar.detach();
+        if (mComposeTabBar != null) mComposeTabBar.detach();
         if (mTermuxTerminalSessionActivityClient != null)
             mTermuxTerminalSessionActivityClient.onStop();
         if (mTermuxTerminalViewClient != null) mTermuxTerminalViewClient.onStop();
@@ -313,7 +316,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         super.onDestroy();
         Logger.logDebug(LOG_TAG, "onDestroy");
         if (mIsInvalidState) return;
-        if (mSessionTabBar != null) mSessionTabBar.detach();
+        if (mComposeTabBar != null) mComposeTabBar.detach();
         if (mTermuxService != null) {
             mTermuxService.unsetTermuxTerminalSessionClient();
             mTermuxService = null;
@@ -323,6 +326,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
         mContextMenu = null;
         mDrawerPanel = null;
+        mComposeTabBar = null;
         try {
             unbindService(this);
         } catch (Exception ignored) {
@@ -378,9 +382,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
         }
         mTermuxService.setTermuxTerminalSessionClient(mTermuxTerminalSessionActivityClient);
-        if (mSessionTabBar != null) {
-            if (shouldShowSessionTabBar()) mSessionTabBar.ensureVisible();
-            mSessionTabBar.render();
+        if (mComposeTabBar != null) {
+            if (shouldShowSessionTabBar()) mComposeTabBar.ensureVisible();
+            mComposeTabBar.render();
         }
     }
 
@@ -400,8 +404,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     public boolean toggleSessionTabBar() {
-        if (mSessionTabBar == null) return false;
-        return mSessionTabBar.toggle();
+        return mComposeTabBar != null && mComposeTabBar.toggle();
     }
 
     /* ========================================================= */
@@ -416,14 +419,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         mDrawerPanel = new DrawerPanel(this, mSnippetMgr);
         mDrawerPanel.setOnTabChanged(this::syncDrawerButtonHighlights);
 
-        LinearLayout.LayoutParams lp =
-                new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams lp =
+                new ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT);
         leftDrawer.addView(mDrawerPanel.getView(), lp);
     }
 
-    /** ★ 抽屉开关时同步高亮；打开时刷新「设置」页，选中态实时 */
     private void setupDrawerListener() {
         DrawerLayout drawer = getDrawer();
         if (drawer == null) return;
@@ -444,7 +446,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private void applyThemeToUi() {
         if (mDrawerPanel != null) mDrawerPanel.reloadTheme();
         if (mSnippetMgr != null) mSnippetMgr.reloadTheme();
-        if (mSessionTabBar != null) mSessionTabBar.reloadTheme();
+        if (mComposeTabBar != null) mComposeTabBar.reloadTheme();
         applyThemeToExtraKeys();
         syncDrawerButtonHighlights();
     }
@@ -472,7 +474,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private void syncDrawerButtonHighlights() {
-        if (mSessionTabBar != null) mSessionTabBar.syncHighlights();
+        if (mComposeTabBar != null) mComposeTabBar.syncHighlights();
     }
 
     private boolean isDrawerOnTab(String tabKey) {
@@ -724,50 +726,42 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                     }
                     mTerminalView.post(
                             () -> {
-                                if (mSessionTabBar != null) {
-                                    mSessionTabBar.ensureVisible();
-                                    mSessionTabBar.render();
+                                if (mComposeTabBar != null) {
+                                    mComposeTabBar.ensureVisible();
+                                    mComposeTabBar.render();
                                 }
                             });
                 },
                 10);
     }
 
-    /** 供 DrawerPanel「设置」页触发终端长按菜单的同一套动作 */
     public boolean dispatchContextMenuAction(int id) {
         if (mContextMenu == null) return false;
         return mContextMenu.dispatchById(id);
     }
 
-    /** 供 DrawerPanel 判断当前是否有会话 */
     public boolean hasCurrentSession() {
         return getCurrentSession() != null;
     }
 
-    /** 供 DrawerPanel 渲染「设置」页 */
     @Nullable
     public TerminalContextMenu getTerminalContextMenu() {
         return mContextMenu;
     }
 
     /* ========================================================= */
-    /* ★ 菜单入口：长按 + 选中气泡「更多…」→ 抽屉「设置」页        */
+    /* ★ 菜单入口                                                */
     /* ========================================================= */
 
-        private void setupTerminalLongPress() {
+    private void setupTerminalLongPress() {
         if (mTerminalView == null) return;
         mTerminalView.setLongClickable(true);
-        // 入口 1：长按（未进入选区时）直接开抽屉「设置」页
         mTerminalView.setOnLongClickListener(v -> {
             openDrawerTab(TAB_MORE);
             return true;
         });
-        // ★ 入口 2：选中气泡「更多…」→ TerminalView.openTerminalMenu() → 此处回调
         mTerminalView.setOnMoreMenuRequested(() -> openDrawerTab(TAB_MORE));
     }
-
-
-
 
     /* ========================================================= */
     /* 样式 / 权限 / 杂项                                        */
@@ -816,11 +810,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                                 TermuxInstaller.setupStorageSymlinks(TermuxActivity.this);
                             } else if (callback) {
                                 Logger.logInfoAndShowToast(
-                                            TermuxActivity.this,
-                                            LOG_TAG,
-                                            getString(
-                                                    com.termux.shared.R.string
-                                                            .msg_storage_permission_not_granted_on_request));
+                                        TermuxActivity.this,
+                                        LOG_TAG,
+                                        getString(
+                                                com.termux.shared.R.string
+                                                        .msg_storage_permission_not_granted_on_request));
                             }
                         })
                 .start();
@@ -885,7 +879,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     public void termuxSessionListNotifyUpdated() {
-        if (mSessionTabBar != null) mSessionTabBar.render();
+        if (mComposeTabBar != null) mComposeTabBar.render();
     }
 
     public boolean isVisible() {
@@ -921,12 +915,14 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         return mTermuxTerminalSessionActivityClient;
     }
 
-    public SessionTabBar getSessionTabBar() {
-        return mSessionTabBar;
+    /** ★ Compose 版 TabBar 访问器（替代旧 getSessionTabBar） */
+    @Nullable
+    public SessionTabBarCompose getComposeTabBar() {
+        return mComposeTabBar;
     }
 
     public void renderTabBar() {
-        if (mSessionTabBar != null) mSessionTabBar.render();
+        if (mComposeTabBar != null) mComposeTabBar.render();
     }
 
     public TermuxAppSharedPreferences getPreferences() {
@@ -999,7 +995,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         applyThemeToExtraKeys();
         applyThemeToUi();
-        if (mSessionTabBar != null) mSessionTabBar.render();
+        if (mComposeTabBar != null) mComposeTabBar.render();
 
         if (recreate) {
             Logger.logDebug(LOG_TAG, "Recreating activity");
@@ -1020,7 +1016,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     @SuppressLint("RtlHardcoded")
     @Override
     public void onBackPressed() {
-        if (mSessionTabBar != null && mSessionTabBar.onBackPressed()) return;
+        if (mComposeTabBar != null && mComposeTabBar.onBackPressed()) return;
         if (getDrawer().isDrawerOpen(Gravity.LEFT)) {
             getDrawer().closeDrawers();
             return;
@@ -1044,4 +1040,3 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         return Math.round(dp * getResources().getDisplayMetrics().density);
     }
 }
-

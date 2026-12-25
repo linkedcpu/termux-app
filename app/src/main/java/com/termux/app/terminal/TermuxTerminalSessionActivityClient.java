@@ -360,54 +360,18 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     /**
-     * ★ 把当前 session 对应的标签滚到可视区并居中。
+     * ★ 标签栏已 Compose 化，横向滚动由 Compose 内部 horizontalScroll 接管。
+     *   原生 HorizontalScrollView (tab_scroll_view) 已移除，此处仅触发 render 刷新高亮。
      */
     public void checkAndScrollToSession(@Nullable TerminalSession session) {
         if (mActivity == null || mActivity.isDestroyed()) return;
-        TermuxService service = mActivity.getTermuxService();
-        if (service == null || session == null) return;
-
-        final int initialIdx = service.getIndexOfSession(session);
-        if (initialIdx < 0) return;
-
-        mActivity.getTerminalView().post(() -> {
-            if (mActivity == null || mActivity.isDestroyed()) return;
-
-            View scroll = mActivity.findViewById(R.id.tab_scroll_view);
-            ViewGroup container = mActivity.findViewById(R.id.tab_container);
-            if (scroll == null || container == null) return;
-
-            int childCount = container.getChildCount();
-            if (childCount <= 0) return;
-
-            int childIdx = initialIdx;
-            if (childIdx >= childCount) childIdx = childCount - 1;
-
-            View tab = container.getChildAt(childIdx);
-            if (tab == null) return;
-
-            int sw = scroll.getWidth();
-            int left = tab.getLeft();
-            int right = tab.getRight();
-            if (sw <= 0) {
-                smoothScrollTo(scroll, left, 0);
-                return;
-            }
-            int target = left - (sw - (right - left)) / 2;
-            int maxScroll = Math.max(0, container.getWidth() - sw);
-            smoothScrollTo(scroll, Math.max(0, Math.min(target, maxScroll)), 0);
-        });
+        ui(() -> mActivity.renderTabBar());
     }
 
-    /** 反射调用 HorizontalScrollView.smoothScrollTo(int, int)，失败静默忽略 */
+    /** 原生滚动已废弃，Compose 自行管理滚动状态 */
     @SuppressWarnings({"deprecation", "unchecked"})
     private static void smoothScrollTo(@NonNull View scroll, int x, int y) {
-        try {
-            Class<?> hsv = Class.forName("android.widget.HorizontalScrollView");
-            if (!hsv.isInstance(scroll)) return;
-            hsv.getMethod("smoothScrollTo", int.class, int.class).invoke(scroll, x, y);
-        } catch (Throwable ignored) {
-        }
+        // no-op — tab_scroll_view (HorizontalScrollView) 已移除
     }
 
     String toToastTitle(TerminalSession session) {
