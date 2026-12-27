@@ -3,6 +3,7 @@ package com.termux.app
 import android.content.Context
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
@@ -88,17 +89,25 @@ fun DrawerAboutContent(onClick: () -> Unit = {}) {
                 delay((45 + Random.nextInt(-15, 25)).toLong())
             }
             delay(250L)
-            // 震动
+
+            // ★ 震动（无 deprecated 警告）
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
             } else {
                 @Suppress("DEPRECATION")
                 context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             }
-            vibrator.vibrate(50)
-            // 播放通知音（放在 LaunchedEffect 里，不在 composable 里）
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(50)
+            }
+
+            // 播放通知音
             val notificationUri = Settings.System.DEFAULT_NOTIFICATION_URI
             MediaPlayer.create(context, notificationUri)?.start()
+
             terminalOutput = output
             eggPhase = 2
             eggCount++
@@ -144,7 +153,7 @@ fun DrawerAboutContent(onClick: () -> Unit = {}) {
                 modifier = Modifier.padding(top = 2.dp)
             )
 
-            // 版本徽章（彩虹模式用渐变背景）
+            // 版本徽章
             Box(
                 modifier = Modifier
                     .padding(top = 10.dp)

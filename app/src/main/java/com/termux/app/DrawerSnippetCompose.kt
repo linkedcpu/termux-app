@@ -22,6 +22,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -34,7 +38,7 @@ data class CmdItem(
     val tags: List<String> = emptyList()
 )
 
-class SnippetManagerCompose(private val mAct: TermuxActivity) {
+class DrawerSnippetCompose(private val mAct: TermuxActivity) {
 
     companion object {
         private const val FILE = "snippets.json"
@@ -53,14 +57,30 @@ class SnippetManagerCompose(private val mAct: TermuxActivity) {
     private var fileObserver: FileObserver? = null
     private var isSelfWriting = false
 
+    // ★ 新增：懒加载标记
+    private var isLoaded = false
+    private val ioScope = CoroutineScope(Dispatchers.IO)
+    private val mainScope = CoroutineScope(Dispatchers.Main)
+
+    // ★ init 里只做轻量初始化，不读文件
     init {
-        load()
-        startFileObserver()
+        // 不再调用 load() 和 startFileObserver()
     }
 
     fun expand() { isExpanded = true }
     fun collapse() { isExpanded = false }
     fun onDestroy() { stopFileObserver() }
+
+    // ★ 新增：供 DrawerPanel 首次显示时调用
+    fun ensureLoaded() {
+        if (isLoaded) return
+        isLoaded = true
+        load()
+        startFileObserver()
+    }
+
+    // ★ 判断是否已加载（可选，供外部查询）
+    fun isLoaded(): Boolean = isLoaded
 
     private fun snippetsDir(): File {
         val home = System.getenv("HOME") ?: File(mAct.filesDir, "home").absolutePath
@@ -81,6 +101,7 @@ class SnippetManagerCompose(private val mAct: TermuxActivity) {
                 if (path == FILE && !isSelfWriting) {
                     Handler(Looper.getMainLooper()).post {
                         mAct.showToast("收藏夹已外部更新，自动刷新", false)
+                        // 外部修改时重新后台加载
                         load()
                     }
                 }
@@ -94,26 +115,37 @@ class SnippetManagerCompose(private val mAct: TermuxActivity) {
         fileObserver = null
     }
 
+    // ★ 改造：后台线程读文件 + 解析，主线程更新状态
     private fun load() {
         if (!file().exists()) return
-        try {
-            val arr = JSONArray(file().readText())
-            items.clear()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                items.add(
-                    CmdItem(
-                        id = o.optString("id", UUID.randomUUID().toString()),
-                        name = o.optString("name", ""),
-                        cmd = o.optString("cmd", ""),
-                        tags = o.optJSONArray("tags")?.let { t ->
-                            List(t.length()) { t.getString(it) }
-                        } ?: emptyList()
+        ioScope.launch {
+            try {
+                val jsonText = withContext(Dispatchers.IO) { file().readText() }
+                val arr = JSONArray(jsonText)
+                val loaded = mutableListOf<CmdItem>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    loaded.add(
+                        CmdItem(
+                            id = o.optString("id", UUID.randomUUID().toString()),
+                            name = o.optString("name", ""),
+                            cmd = o.optString("cmd", ""),
+                            tags = o.optJSONArray("tags")?.let { t ->
+                                List(t.length()) { t.getString(it) }
+                            } ?: emptyList()
+                        )
                     )
-                )
+                }
+                // 切回主线程更新 UI 状态
+                withContext(Dispatchers.Main) {
+                    items.clear()
+                    items.addAll(loaded)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    mAct.showToast("收藏夹加载失败: ${e.message}", true)
+                }
             }
-        } catch (e: Exception) {
-            mAct.showToast("收藏夹加载失败: ${e.message}", true)
         }
     }
 
@@ -131,11 +163,21 @@ class SnippetManagerCompose(private val mAct: TermuxActivity) {
                     }
                 )
             }
-            file().writeText(arr.toString())
+            // ★ save 也放到后台写文件
+            ioScope.launch {
+                try {
+                    file().writeText(arr.toString())
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        mAct.showToast("收藏夹保存失败: ${e.message}", true)
+                    }
+                } finally {
+                    Handler(Looper.getMainLooper()).postDelayed({ isSelfWriting = false }, 800)
+                }
+            }
         } catch (e: Exception) {
             mAct.showToast("收藏夹保存失败: ${e.message}", true)
-        } finally {
-            Handler(Looper.getMainLooper()).postDelayed({ isSelfWriting = false }, 800)
+            isSelfWriting = false
         }
     }
 
@@ -199,12 +241,15 @@ class SnippetManagerCompose(private val mAct: TermuxActivity) {
 
     @Composable
     fun Panel() {
-        val filteredItems = remember(searchQuery, items) {
-            if (searchQuery.isEmpty()) items
-            else items.filter {
-                it.name.contains(searchQuery, true) ||
-                it.cmd.contains(searchQuery, true) ||
-                it.tags.any { tag -> tag.contains(searchQuery, true) }
+        // ★ 用 derivedStateOf 减少无效 filter 计算
+        val filteredItems by remember {
+            derivedStateOf {
+                if (searchQuery.isEmpty()) items
+                else items.filter {
+                    it.name.contains(searchQuery, true) ||
+                    it.cmd.contains(searchQuery, true) ||
+                    it.tags.any { tag -> tag.contains(searchQuery, true) }
+                }
             }
         }
 
@@ -215,7 +260,6 @@ class SnippetManagerCompose(private val mAct: TermuxActivity) {
                 .background(MaterialTheme.colorScheme.surface)
                 .padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
-            // 标题栏
             Row(
                 modifier = Modifier.fillMaxWidth().height(32.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -229,7 +273,6 @@ class SnippetManagerCompose(private val mAct: TermuxActivity) {
 
             Spacer(Modifier.height(4.dp))
 
-            // ★ 搜索框（适配新版 M3 API）
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -255,7 +298,6 @@ class SnippetManagerCompose(private val mAct: TermuxActivity) {
 
             Spacer(Modifier.height(4.dp))
 
-            // 列表
             if (filteredItems.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -285,7 +327,6 @@ class SnippetManagerCompose(private val mAct: TermuxActivity) {
             }
         }
 
-        // 编辑器弹窗
         if (showEditor) {
             EditorDialog(
                 item = editingItem,
@@ -418,24 +459,9 @@ class SnippetManagerCompose(private val mAct: TermuxActivity) {
             title = { Text(if (item == null) "添加命令" else "编辑命令", fontSize = 14.sp) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("名称") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = cmd,
-                        onValueChange = { cmd = it },
-                        label = { Text("命令") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = tagsText,
-                        onValueChange = { tagsText = it },
-                        label = { Text("标签（逗号分隔）") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = cmd, onValueChange = { cmd = it }, label = { Text("命令") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = tagsText, onValueChange = { tagsText = it }, label = { Text("标签（逗号分隔）") }, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
@@ -444,9 +470,7 @@ class SnippetManagerCompose(private val mAct: TermuxActivity) {
                     onSave(name, cmd, tags)
                 }) { Text("保存") }
             },
-            dismissButton = {
-                TextButton(onClick = onDismiss) { Text("取消") }
-            }
+            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
         )
     }
 }

@@ -15,12 +15,6 @@ import java.util.List;
 
 /**
  * 菜单定义与动作分发（仅抽屉消费）。
- *
- * <p>长按与选中气泡「更多…」都只负责打开抽屉「设置」Tab，
- * 由 {@link DrawerPanel} 调用 {@link #getVisibleItems()} 渲染，
- * 点击后经 {@link #dispatchById(int)} 分发。不注册、不构建系统 ContextMenu。
- *
- * <p>不持有 Context、不自己 startActivity；跳转统一委托 NavigationHandle。
  */
 public final class TerminalContextMenu {
 
@@ -39,28 +33,35 @@ public final class TerminalContextMenu {
     public static final int ID_TOGGLE_EXTRA_KEYS = 12;
     public static final int ID_TOGGLE_TAB_BAR = 13;
 
-    /** 菜单项视图：抽屉唯一消费方，避免另维护一份清单。 */
+    /** 菜单项视图。 */
     public static final class Item {
         public final int id;
         public final String title;
         public final boolean checkable;
         public final boolean checked;
+        public final boolean enabled;  // ★ 新增：是否可点击
 
-        private Item(int id, String title, boolean checkable, boolean checked) {
+        private Item(int id, String title, boolean checkable, boolean checked, boolean enabled) {
             this.id = id;
             this.title = title;
             this.checkable = checkable;
             this.checked = checked;
+            this.enabled = enabled;
         }
 
-        /** 普通动作项。 */
+        /** 普通动作项（默认可用）。 */
         static Item action(int id, String title) {
-            return new Item(id, title, false, false);
+            return new Item(id, title, false, false, true);
+        }
+
+        /** 普通动作项（指定 enabled）。 */
+        static Item action(int id, String title, boolean enabled) {
+            return new Item(id, title, false, false, enabled);
         }
 
         /** 开关项：checked 表达当前状态。 */
         static Item toggle(int id, String title, boolean checked) {
-            return new Item(id, title, true, checked);
+            return new Item(id, title, true, checked, true);
         }
     }
 
@@ -72,6 +73,8 @@ public final class TerminalContextMenu {
     private final StylingHandle styling;
     private final NavigationHandle nav;
     private final SessionSupplier currentSession;
+
+    private int selectionVersion = 0;
 
     public TerminalContextMenu(
             @NonNull TerminalView terminalView,
@@ -92,11 +95,16 @@ public final class TerminalContextMenu {
         this.currentSession = currentSession;
     }
 
+    public int getSelectionVersion() {
+        return selectionVersion;
+    }
+
+    public void notifySelectionChanged() {
+        selectionVersion++;
+    }
+
     /**
-     * 当前上下文下的菜单项（仅返回应展示的项）。
-     *
-     * <p>每次调用实时读取会话、选区、AutoFill 和开关状态，不缓存快照；
-     * 不可用项直接不出现，而不是展示后置灰。
+     * ID_SHARE_SELECTED 始终返回，用 enabled=false 表示灰色不可点。
      */
     public List<Item> getVisibleItems() {
         List<Item> items = new ArrayList<>(14);
@@ -118,9 +126,11 @@ public final class TerminalContextMenu {
                 items.add(Item.action(ID_KILL, killTitle));
             }
 
-            if (hasSelection) {
-                items.add(Item.action(ID_SHARE_SELECTED, res.getString(R.string.action_share_selected_text)));
-            }
+            // ★ 始终添加，enabled 控制是否可点
+            items.add(Item.action(ID_SHARE_SELECTED,
+                    res.getString(R.string.action_share_selected_text),
+                    hasSelection));
+
             if (autoFillEnabled) {
                 items.add(Item.action(ID_AUTOFILL_USER, res.getString(R.string.action_autofill_username)));
                 items.add(Item.action(ID_AUTOFILL_PW, res.getString(R.string.action_autofill_password)));
@@ -142,7 +152,7 @@ public final class TerminalContextMenu {
         return items;
     }
 
-    /** 唯一动作分发入口：抽屉点击后调用。 */
+    /** 唯一动作分发入口。 */
     public boolean dispatchById(int id) {
         TerminalSession cur = currentSession.get();
         boolean hasSession = cur != null;
@@ -231,19 +241,16 @@ public final class TerminalContextMenu {
 
     public interface ExtraKeysHandle {
         boolean isVisible();
-
         void toggle();
     }
 
     public interface TabBarHandle {
         boolean isVisible();
-
         void toggle();
     }
 
     public interface SessionHandle {
         void onReset();
-
         void saveKeepScreenOn(boolean on);
     }
 
@@ -253,11 +260,8 @@ public final class TerminalContextMenu {
 
     public interface NavigationHandle {
         void openHelp();
-
         void openSettings();
-
         void showKillConfirm(@NonNull TerminalSession session);
-
         void toast(int resId, boolean longDur);
     }
 

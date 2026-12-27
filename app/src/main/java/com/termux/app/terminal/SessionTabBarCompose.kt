@@ -96,7 +96,7 @@ class SessionTabBarCompose(
     private val S_NAMED = Shortcut("act:new_named", "新建命名会话", Icons.Filled.Add)
 
     private val TAB_SHORTCUTS = listOf(
-        Shortcut("tab:snippet", "收藏夹", Icons.Filled.BookmarkBorder),
+        Shortcut("tab:snippet", "收藏", Icons.Filled.BookmarkBorder),
         Shortcut("tab:more", "更多", Icons.Filled.MoreVert),
         Shortcut("tab:theme", "主题", Icons.Filled.Palette),
         Shortcut("tab:about", "关于", Icons.Filled.Info)
