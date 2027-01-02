@@ -17,6 +17,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Toast;
+import com.termux.app.theme.ThemeRepository;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -37,6 +38,7 @@ import com.termux.app.terminal.io.TerminalToolbarViewPager;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.app.terminal.theme.Theme;
 import com.termux.app.terminal.theme.ThemeStore;
+import com.termux.app.theme.ThemeRepository;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.activity.ActivityUtils;
 import com.termux.shared.activity.media.AppCompatActivityUtils;
@@ -97,6 +99,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private DrawerPanel mDrawerPanel;
     private TerminalContextMenu mContextMenu;
 
+    /** ★ Compose 主题仓库（供 DrawerPanel / DrawerThemeContent 访问） */
+    public ThemeRepository themeRepository;
+
     private static final String TAB_SNIPPET = "snippet";
     public static final String TAB_MORE = "more";
 
@@ -153,11 +158,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         mSnippetMgr = new DrawerSnippetCompose(this);
 
         setTerminalToolbarView(savedInstanceState);
+
+        // ★ 初始化主题仓库（必须在 installDrawerPanel 之前，DrawerPanel 会用到）
+        themeRepository = new ThemeRepository(this);
+
         installDrawerPanel();
         setupDrawerListener();
 
         // ★★★ Compose 版 SessionTabBar 初始化 ★★★
-        mComposeTabBar = new SessionTabBarCompose(this, findViewById(R.id.tab_bar_root));
+        mComposeTabBar = new SessionTabBarCompose(this, findViewById(R.id.tab_bar_root), new ThemeRepository(this));
+
         mComposeTabBar.init();
         View composeView = mComposeTabBar.createComposeView(this);
 

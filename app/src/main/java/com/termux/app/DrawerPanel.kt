@@ -14,6 +14,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import com.termux.R
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.termux.app.theme.ThemePrefs
+import com.termux.app.theme.AppTheme
 
 class DrawerPanel(
     private val mActivity: TermuxActivity,
@@ -48,7 +53,8 @@ class DrawerPanel(
     fun getView(): View {
         return cachedView ?: ComposeView(mActivity).apply {
             setContent {
-                MaterialTheme {
+                // ★ 用 AppTheme 包裹，主题切换全局生效
+                AppTheme(repository = mActivity.themeRepository) {
                     DrawerPanelContent()
                 }
             }
@@ -169,11 +175,22 @@ class DrawerPanel(
         }
     }
 
+    // ★★★ 核心修复：ThemeComposePage 用新签名 ★★★
     @Composable
     private fun ThemeComposePage() {
+        val prefs by mActivity.themeRepository.prefsFlow.collectAsState(initial = ThemePrefs())
+        val scope = rememberCoroutineScope()
+
         DrawerThemeContent(
-            currentTheme = "深色",
-            onThemeSelected = { android.util.Log.d("DrawerPanel", "主题选择: $it") }
+            prefs = prefs,
+            onPrefsChange = { newPrefs ->
+                scope.launch {
+                    mActivity.themeRepository.updateAll(newPrefs)
+                }
+            },
+            onConfirm = {
+                mActivity.getDrawer()?.closeDrawers()
+            }
         )
     }
 

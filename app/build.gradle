@@ -221,6 +221,7 @@ dependencies {
     implementation "io.noties.markwon:recycler:$markwonVersion"
     implementation project(":terminal-view")
     implementation project(":termux-shared")
+    implementation "androidx.datastore:datastore-preferences:1.1.1"
 
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.robolectric:robolectric:4.18.1"

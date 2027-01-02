@@ -1,6 +1,10 @@
 package com.termux.app.terminal
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -14,10 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -40,17 +42,41 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ScreenLockPortrait
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.automirrored.filled.Help
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Close
 import android.content.Context
 import android.content.SharedPreferences
 import android.view.View
 import com.termux.app.TermuxActivity
+import com.termux.app.theme.AppTheme
+import com.termux.app.theme.ThemePrefs
+import com.termux.app.theme.ThemeRepository
+import com.termux.app.theme.TextureStyle
+import com.termux.app.theme.textureOverlay
+import com.termux.app.theme.globalBorder
 import com.termux.terminal.TerminalSession
 
 class SessionTabBarCompose(
     private val activity: TermuxActivity,
-    private val root: View
+    private val root: View,
+    themeRepository: ThemeRepository? = null
 ) {
+    private val themeRepository: ThemeRepository = themeRepository ?: ThemeRepository(activity)
 
     companion object {
         private const val PREFS_NAME = "session_tab_bar_compose"
@@ -114,10 +140,10 @@ class SessionTabBarCompose(
         ActionDef(null, Shortcut("act:reset", "重置终端", Icons.Filled.Refresh), true),
         ActionDef(null, Shortcut("act:kill", "杀掉进程", Icons.Filled.Clear), true),
         ActionDef(null, Shortcut("act:extrakeys", "快捷键栏", Icons.Filled.Keyboard), false),
-        ActionDef(null, Shortcut("act:tabbar", "Session 栏", Icons.Filled.ViewList), false),
+        ActionDef(null, Shortcut("act:tabbar", "Session 栏", Icons.AutoMirrored.Filled.ViewList), false),
         ActionDef(null, Shortcut("act:styling", "终端样式", Icons.Filled.Palette), false),
         ActionDef(null, Shortcut("act:keep_screen", "保持亮屏", Icons.Filled.ScreenLockPortrait), false),
-        ActionDef(null, Shortcut("act:help", "帮助", Icons.Filled.Help), false),
+        ActionDef(null, Shortcut("act:help", "帮助", Icons.AutoMirrored.Filled.Help), false),
         ActionDef(null, Shortcut("act:settings", "设置", Icons.Filled.Settings), false),
         ActionDef(null, Shortcut("act:report", "反馈问题", Icons.Filled.BugReport), false)
     )
@@ -168,7 +194,11 @@ class SessionTabBarCompose(
     }
 
     fun createComposeView(context: Context): View = ComposeView(context).apply {
-        setContent { TermuxDarkTheme { BarRoot() } }
+        setContent {
+            AppTheme(repository = themeRepository) {
+                BarRoot()
+            }
+        }
     }
 
     private fun prefs(): SharedPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -229,21 +259,6 @@ class SessionTabBarCompose(
         else -> -1
     }
 
-    @Composable
-    private fun TermuxDarkTheme(content: @Composable () -> Unit) {
-        MaterialTheme(
-            colorScheme = darkColorScheme(
-                primary = Color(0xFF3DDC97),
-                onPrimary = Color(0xFF001F17),
-                surface = Color(0xFF1E1F23),
-                onSurface = Color(0xFFE8EAED),
-                secondary = Color(0xFF9AA0A6),
-                outline = Color(0xFF3C4043)
-            ),
-            content = content
-        )
-    }
-
     // ==================== 主 Bar ====================
     @Composable
     private fun BarRoot() {
@@ -251,12 +266,22 @@ class SessionTabBarCompose(
         val sessions = sessionsState.toList()
         val current = currentSessionState.value
         val scrollState = rememberScrollState()
+        val scheme = MaterialTheme.colorScheme
+        val prefs by themeRepository.prefsFlow.collectAsState(initial = ThemePrefs())
+
+        val textureStyle = when (prefs.textureName) {
+            "噪点" -> TextureStyle.Noise
+            "网格" -> TextureStyle.Grid
+            "波浪" -> TextureStyle.Wave
+            else -> TextureStyle.None
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(36.dp)
-                .background(Color(0xFF0F0F12))
+                .background(scheme.surface)
+                .textureOverlay(textureStyle, scheme.primary)
         ) {
             Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -267,7 +292,7 @@ class SessionTabBarCompose(
                     ) {
                         sessions.forEachIndexed { i, s ->
                             key(s.mSessionName ?: "session_$i") {
-                                TagItem(
+                                SessionTab(
                                     index = i,
                                     session = s,
                                     active = current == s,
@@ -275,32 +300,43 @@ class SessionTabBarCompose(
                                     onMoreClick = { bounds ->
                                         bounds?.let { tabBoundsMap["menu_anchor"] = it }
                                         menuSessionState.value = s
-                                    }
+                                    },
+                                    prefs = prefs
                                 )
                             }
                         }
                     }
                 }
                 Row(modifier = Modifier.height(36.dp).padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ActionBtn(shortcut = addShortcutState.value,
+                    ActionBtn(
+                        shortcut = addShortcutState.value,
                         onClick = { runSlot(addShortcutState.value) },
-                        onLongClick = { anchor -> pickerAnchorState.value = anchor; pickerSlotState.value = "add"; pickerCurrentState.value = addShortcutState.value })
-                    ActionBtn(shortcut = snippetShortcutState.value,
+                        onLongClick = { anchor -> pickerAnchorState.value = anchor; pickerSlotState.value = "add"; pickerCurrentState.value = addShortcutState.value },
+                        prefs = prefs
+                    )
+                    ActionBtn(
+                        shortcut = snippetShortcutState.value,
                         onClick = { runSlot(snippetShortcutState.value) },
-                        onLongClick = { anchor -> pickerAnchorState.value = anchor; pickerSlotState.value = "snippet"; pickerCurrentState.value = snippetShortcutState.value })
-                    ActionBtn(shortcut = menuShortcutState.value,
+                        onLongClick = { anchor -> pickerAnchorState.value = anchor; pickerSlotState.value = "snippet"; pickerCurrentState.value = snippetShortcutState.value },
+                        prefs = prefs
+                    )
+                    ActionBtn(
+                        shortcut = menuShortcutState.value,
                         onClick = { runSlot(menuShortcutState.value) },
-                        onLongClick = { anchor -> pickerAnchorState.value = anchor; pickerSlotState.value = "menu"; pickerCurrentState.value = menuShortcutState.value })
+                        onLongClick = { anchor -> pickerAnchorState.value = anchor; pickerSlotState.value = "menu"; pickerCurrentState.value = menuShortcutState.value },
+                        prefs = prefs
+                    )
                 }
             }
 
             menuSessionState.value?.let { session ->
                 tabBoundsMap["menu_anchor"]?.let { bounds ->
-                    MenuLayer(session = session, bounds = bounds)
+                    MenuLayer(session = session, bounds = bounds, prefs = prefs)
                 }
             }
         }
-        renameSessionState.value?.let { RenameLayer(it) }
+        renameSessionState.value?.let { RenameLayer(it, prefs) }
+
         pickerSlotState.value?.let {
             PickerLayer(
                 current = pickerCurrentState.value,
@@ -312,36 +348,118 @@ class SessionTabBarCompose(
                         "menu" -> { menuShortcutState.value = s; saveShortcut("menu", s) }
                     }
                     pickerSlotState.value = null
-                }
+                },
+                prefs = prefs
             )
         }
     }
 
-    // ==================== Session 标签 ====================
+    // ==================== Session Tab ====================
     @Composable
-    private fun TagItem(index: Int, session: TerminalSession, active: Boolean, onClick: () -> Unit, onMoreClick: (TabBounds?) -> Unit) {
+    private fun SessionTab(
+        index: Int,
+        session: TerminalSession,
+        active: Boolean,
+        onClick: () -> Unit,
+        onMoreClick: (TabBounds?) -> Unit,
+        prefs: ThemePrefs
+    ) {
         var myBounds by remember { mutableStateOf<TabBounds?>(null) }
         val sessionKey = session.mSessionName ?: "session_$index"
+        val scheme = MaterialTheme.colorScheme
+
+        val bgColor by animateColorAsState(
+            targetValue = if (active) scheme.primaryContainer else scheme.surfaceVariant.copy(alpha = 0.5f),
+            animationSpec = tween(200, easing = FastOutSlowInEasing),
+            label = "tabBg"
+        )
+        val textColor by animateColorAsState(
+            targetValue = if (active) scheme.onPrimaryContainer else scheme.onSurface.copy(alpha = 0.7f),
+            animationSpec = tween(200),
+            label = "tabText"
+        )
+        val borderColor by animateColorAsState(
+            targetValue = if (active) scheme.primary else scheme.outline.copy(alpha = 0.25f),
+            animationSpec = tween(200),
+            label = "tabBorder"
+        )
+        val elevationAlpha = if (active) 1f else 0.85f
+
+        // ✅ 直接用 prefs.darkMode 判断深色模式
+        val dotBaseColor = if (active) scheme.primary else scheme.secondary
+        val dotColor by animateColorAsState(
+            targetValue = if (session.isRunning) {
+                if (prefs.darkMode) {
+                    // 深色模式：提亮（RGB 各 +0.25），让圆点从深色背景中浮出来
+                    Color(
+                        red = (dotBaseColor.red + 0.25f).coerceAtMost(1f),
+                        green = (dotBaseColor.green + 0.25f).coerceAtMost(1f),
+                        blue = (dotBaseColor.blue + 0.25f).coerceAtMost(1f),
+                        alpha = 1f
+                    )
+                } else {
+                    dotBaseColor
+                }
+            } else {
+                scheme.onSurface.copy(alpha = 0.3f)
+            },
+            animationSpec = tween(200),
+            label = "dotColor"
+        )
 
         Box(
-            modifier = Modifier.height(28.dp).wrapContentWidth()
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (active) Color(0xFF2A2D34) else Color(0xFF1A1B1F))
-                .then(if (active) Modifier.drawBehind {
-                    drawRect(brush = Brush.horizontalGradient(colors = listOf(Color(0xFF3DDC97), Color(0xFF2BA872))), topLeft = androidx.compose.ui.geometry.Offset(0f, 0f), size = size.copy(height = 2.dp.toPx()))
-                } else Modifier)
-                .clickable { onClick() }
+            modifier = Modifier
+                .height(28.dp)
+                .wrapContentWidth()
+                .clip(RoundedCornerShape(prefs.cornerRadius.dp))
+                .background(bgColor.copy(alpha = elevationAlpha))
+                .globalBorder(prefs.borderWidth, borderColor, prefs.cornerRadius)
+                .pointerInput(sessionKey) {
+                    detectTapGestures(
+                        onTap = { onClick() },
+                        onLongPress = { onMoreClick(myBounds) }
+                    )
+                }
                 .onGloballyPositioned { coords ->
                     val pos = coords.positionInWindow(); val size = coords.size
                     val bounds = TabBounds(pos.x.toInt(), pos.y.toInt(), (pos.x + size.width).toInt(), (pos.y + size.height).toInt())
                     myBounds = bounds; tabBoundsMap[sessionKey] = bounds
                 }
         ) {
-            Row(modifier = Modifier.fillMaxHeight().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (session.isRunning) Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(if (active) Color(0xFF3DDC97) else Color(0xFF4CAF50)))
-                Text(text = session.mSessionName?.takeIf { it.isNotBlank() } ?: "Session ${index + 1}", color = if (active) Color(0xFFE8EAED) else Color(0xFF9AA0A6), fontSize = 11.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Box(modifier = Modifier.size(18.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.08f)).clickable { onMoreClick(myBounds) }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Color(0xFF9AA0A6), modifier = Modifier.size(12.dp))
+            Row(
+                modifier = Modifier.fillMaxHeight().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (session.isRunning) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (active) 7.dp else 6.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                            .then(
+                                if (prefs.darkMode && session.isRunning) {
+                                    // ✅ 深色模式加描边，增强对比
+                                    Modifier.border(0.5.dp, scheme.onSurface.copy(alpha = 0.15f), CircleShape)
+                                } else Modifier
+                            )
+                    )
+                }
+                Text(
+                    text = session.mSessionName?.takeIf { it.isNotBlank() } ?: "Session ${index + 1}",
+                    color = textColor,
+                    fontSize = 11.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Box(
+                    modifier = Modifier.size(18.dp).clip(RoundedCornerShape(3.dp))
+                        .background(scheme.onSurface.copy(alpha = 0.08f))
+                        .clickable { onMoreClick(myBounds) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = scheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(12.dp))
                 }
             }
         }
@@ -349,40 +467,86 @@ class SessionTabBarCompose(
 
     // ==================== 快捷按钮 ====================
     @Composable
-    private fun ActionBtn(shortcut: Shortcut, onClick: () -> Unit, onLongClick: (BtnAnchor) -> Unit) {
+    private fun ActionBtn(
+        shortcut: Shortcut,
+        onClick: () -> Unit,
+        onLongClick: (BtnAnchor) -> Unit,
+        prefs: ThemePrefs
+    ) {
         var anchor by remember { mutableStateOf<BtnAnchor?>(null) }
+        val scheme = MaterialTheme.colorScheme
+
         Box(
-            modifier = Modifier.size(32.dp).clip(CircleShape)
-                .onGloballyPositioned { coords -> val pos = coords.positionInWindow(); val size = coords.size; anchor = BtnAnchor((pos.x + size.width / 2).toInt(), pos.y.toInt()) }
-                .pointerInput(shortcut.id) { detectTapGestures(onTap = { onClick() }, onLongPress = { anchor?.let { onLongClick(it) } }) },
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(prefs.cornerRadius.dp))
+                .background(scheme.primary.copy(alpha = 0.12f))
+                .globalBorder(prefs.borderWidth, scheme.primary.copy(alpha = 0.35f), prefs.cornerRadius)
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInWindow(); val size = coords.size
+                    anchor = BtnAnchor((pos.x + size.width / 2).toInt(), pos.y.toInt())
+                }
+                .pointerInput(shortcut.id) {
+                    detectTapGestures(
+                        onTap = { onClick() },
+                        onLongPress = { anchor?.let { onLongClick(it) } }
+                    )
+                },
             contentAlignment = Alignment.Center
-        ) { Icon(shortcut.icon, contentDescription = shortcut.label, tint = Color(0xFF9AA0A6), modifier = Modifier.size(17.dp)) }
+        ) {
+            Icon(shortcut.icon, contentDescription = shortcut.label, tint = scheme.primary, modifier = Modifier.size(17.dp))
+        }
     }
 
     // ==================== 长按选择器 ====================
     @Composable
-    private fun PickerLayer(current: Shortcut?, onDismiss: () -> Unit, onSelect: (Shortcut) -> Unit) {
-        val allActions = remember { mutableListOf<ActionDef>().apply { addAll(NEW_ACTIONS); TAB_SHORTCUTS.forEach { add(ActionDef("抽屉页", it, false)) }; addAll(MORE_ACTIONS) } }
+    private fun PickerLayer(
+        current: Shortcut?,
+        onDismiss: () -> Unit,
+        onSelect: (Shortcut) -> Unit,
+        prefs: ThemePrefs
+    ) {
+        val allActions = remember {
+            mutableListOf<ActionDef>().apply {
+                addAll(NEW_ACTIONS)
+                TAB_SHORTCUTS.forEach { add(ActionDef("抽屉页", it, false)) }
+                addAll(MORE_ACTIONS)
+            }
+        }
         val density = LocalDensity.current
         val anchor = pickerAnchorState.value ?: return
         val positionProvider = remember(anchor.centerX, anchor.topY, density) { unifiedPopupProvider(anchor.centerX, anchor.topY, density) }
+        val scheme = MaterialTheme.colorScheme
 
         Popup(popupPositionProvider = positionProvider, onDismissRequest = onDismiss, properties = PopupProperties(focusable = false)) {
-            Card(modifier = Modifier.width(220.dp).heightIn(max = 400.dp), shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF2B2D33))) {
+            Surface(
+                modifier = Modifier
+                    .width(220.dp).heightIn(max = 400.dp)
+                    .globalBorder(prefs.borderWidth, scheme.onSurface.copy(alpha = 0.12f), prefs.cornerRadius),
+                shape = RoundedCornerShape(prefs.cornerRadius.dp),
+                color = scheme.surface
+            ) {
                 Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
-                    Text("选择快捷操作", color = Color(0xFF9AA0A6), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    Text("选择快捷操作", color = scheme.onSurface.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     var lastSection: String? = null
                     allActions.forEach { action ->
                         if (action.section != null && action.section != lastSection) {
-                            HorizontalDivider(color = Color(0xFF3C4043).copy(alpha = 0.5f), thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 8.dp))
-                            Text(action.section, color = Color(0xFF555860), fontSize = 10.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                            HorizontalDivider(color = scheme.outline.copy(alpha = 0.5f), thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 8.dp))
+                            Text(action.section, color = scheme.onSurface.copy(alpha = 0.4f), fontSize = 10.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                             lastSection = action.section
                         }
                         val s = action.shortcut; val isCurrent = current?.id == s.id
-                        Box(modifier = Modifier.fillMaxWidth().height(36.dp).background(if (isCurrent) Color(0xFF3DDC97).copy(alpha = 0.15f) else Color.Transparent).clickable { onSelect(s) }.padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
+                        Box(modifier = Modifier.fillMaxWidth().height(36.dp)
+                            .background(if (isCurrent) scheme.primary.copy(alpha = 0.15f) else Color.Transparent)
+                            .clickable { onSelect(s) }.padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.CenterStart) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(imageVector = s.icon, contentDescription = null, tint = if (isCurrent) Color(0xFF3DDC97) else Color(0xFF9AA0A6), modifier = Modifier.size(14.dp))
-                                Text(text = s.label, color = if (isCurrent) Color(0xFF3DDC97) else Color(0xFFE8EAED), fontSize = 13.sp, fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium)
+                                Icon(imageVector = s.icon, contentDescription = null,
+                                    tint = if (isCurrent) scheme.primary else scheme.onSurface.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(14.dp))
+                                Text(text = s.label,
+                                    color = if (isCurrent) scheme.primary else scheme.onSurface,
+                                    fontSize = 13.sp, fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium)
                             }
                         }
                     }
@@ -393,19 +557,30 @@ class SessionTabBarCompose(
 
     // ==================== Session 右键菜单 ====================
     @Composable
-    private fun MenuLayer(session: TerminalSession, bounds: TabBounds) {
+    private fun MenuLayer(
+        session: TerminalSession,
+        bounds: TabBounds,
+        prefs: ThemePrefs
+    ) {
         val density = LocalDensity.current
         val positionProvider = remember(bounds.left, bounds.right, bounds.top, bounds.bottom, density) {
             unifiedPopupProvider((bounds.left + bounds.right) / 2, bounds.top, density)
         }
+        val scheme = MaterialTheme.colorScheme
 
         Popup(popupPositionProvider = positionProvider, onDismissRequest = { menuSessionState.value = null }, properties = PopupProperties(focusable = false)) {
-            Card(modifier = Modifier.width(140.dp), shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF2B2D33))) {
+            Surface(
+                modifier = Modifier
+                    .width(140.dp)
+                    .globalBorder(prefs.borderWidth, scheme.onSurface.copy(alpha = 0.12f), prefs.cornerRadius),
+                shape = RoundedCornerShape(prefs.cornerRadius.dp),
+                color = scheme.surface
+            ) {
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
                     MenuRow(Icons.Filled.Edit, "重命名") { renameSessionState.value = session; menuSessionState.value = null }
                     MenuRow(Icons.Filled.Refresh, "重置终端") { activity.resetSession(session); menuSessionState.value = null }
                     MenuRow(Icons.Filled.Clear, "杀死进程", enabled = session.isRunning, danger = true) { activity.confirmKill(session); menuSessionState.value = null }
-                    HorizontalDivider(color = Color(0xFF3C4043).copy(alpha = 0.5f), thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    HorizontalDivider(color = scheme.outline.copy(alpha = 0.5f), thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                     MenuRow(Icons.Filled.Close, "关闭会话", danger = true) { activity.closeSession(session); menuSessionState.value = null }
                 }
             }
@@ -414,8 +589,9 @@ class SessionTabBarCompose(
 
     @Composable
     private fun MenuRow(icon: ImageVector? = null, text: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
-        val textColor = when { !enabled -> Color(0xFF555860); danger -> Color(0xFFEF5350); else -> Color(0xFFE8EAED) }
-        val iconColor = when { !enabled -> Color(0xFF555860); danger -> Color(0xFFEF5350); else -> Color(0xFF9AA0A6) }
+        val scheme = MaterialTheme.colorScheme
+        val textColor = when { !enabled -> scheme.onSurface.copy(alpha = 0.38f); danger -> Color(0xFFEF5350); else -> scheme.onSurface }
+        val iconColor = when { !enabled -> scheme.onSurface.copy(alpha = 0.38f); danger -> Color(0xFFEF5350); else -> scheme.onSurface.copy(alpha = 0.7f) }
         Box(modifier = Modifier.fillMaxWidth().height(36.dp).then(if (enabled) Modifier.clickable { onClick() } else Modifier).padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 icon?.let { Icon(imageVector = it, contentDescription = null, tint = iconColor, modifier = Modifier.size(14.dp)) }
@@ -426,7 +602,8 @@ class SessionTabBarCompose(
 
     // ==================== 重命名弹窗 ====================
     @Composable
-    private fun RenameLayer(session: TerminalSession) {
+    private fun RenameLayer(session: TerminalSession, prefs: ThemePrefs) {
+        val scheme = MaterialTheme.colorScheme
         val initialName = session.mSessionName ?: ""
         var textFieldValue by remember { mutableStateOf(TextFieldValue(text = initialName, selection = TextRange(0, initialName.length))) }
         val focusRequester = remember { FocusRequester() }
@@ -435,19 +612,37 @@ class SessionTabBarCompose(
             onDismissRequest = { renameSessionState.value = null },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Edit, contentDescription = null, tint = Color(0xFF3DDC97), modifier = Modifier.size(18.dp))
-                    Text("重命名会话", color = Color(0xFFE8EAED), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Icon(Icons.Filled.Edit, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                    Text("重命名会话", color = scheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 }
             },
             text = {
-                OutlinedTextField(value = textFieldValue, onValueChange = { textFieldValue = it }, singleLine = true, placeholder = { Text("输入会话名称", color = Color(0xFF555860), fontSize = 13.sp) },
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester), shape = RoundedCornerShape(8.dp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color(0xFFE8EAED), unfocusedTextColor = Color(0xFFE8EAED), focusedBorderColor = Color(0xFF3DDC97), unfocusedBorderColor = Color(0xFF3C4043), cursorColor = Color(0xFF3DDC97), focusedContainerColor = Color(0xFF1A1B1F), unfocusedContainerColor = Color(0xFF1A1B1F)),
+                OutlinedTextField(value = textFieldValue, onValueChange = { textFieldValue = it }, singleLine = true,
+                    placeholder = { Text("输入会话名称", color = scheme.onSurface.copy(alpha = 0.4f), fontSize = 13.sp) },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                    shape = RoundedCornerShape(prefs.cornerRadius.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = scheme.onSurface,
+                        unfocusedTextColor = scheme.onSurface,
+                        focusedBorderColor = scheme.primary,
+                        unfocusedBorderColor = scheme.outline,
+                        cursorColor = scheme.primary,
+                        focusedContainerColor = scheme.surfaceVariant,
+                        unfocusedContainerColor = scheme.surfaceVariant
+                    ),
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp))
             },
-            confirmButton = { TextButton(onClick = { session.mSessionName = textFieldValue.text.trim(); renameSessionState.value = null; renameVersionState.value++; refresh() }) { Text("确定", fontWeight = FontWeight.SemiBold) } },
-            dismissButton = { TextButton(onClick = { renameSessionState.value = null }) { Text("取消") } },
-            containerColor = Color(0xFF2B2D33), shape = RoundedCornerShape(16.dp)
+            confirmButton = {
+                TextButton(onClick = {
+                    session.mSessionName = textFieldValue.text.trim()
+                    renameSessionState.value = null
+                    renameVersionState.value++
+                    refresh()
+                }) { Text("确定", fontWeight = FontWeight.SemiBold, color = scheme.primary) }
+            },
+            dismissButton = { TextButton(onClick = { renameSessionState.value = null }) { Text("取消", color = scheme.onSurface.copy(alpha = 0.7f)) } },
+            containerColor = scheme.surface,
+            shape = RoundedCornerShape((prefs.cornerRadius * 2).dp)
         )
         LaunchedEffect(Unit) { focusRequester.requestFocus() }
     }
